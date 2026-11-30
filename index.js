@@ -3739,6 +3739,8 @@ const onClientReady = async () => {
     // Owner 2026-11-11: DLO's crew gets its own chat; card renamed "Jacksonville NC" so the old July Florida
     // "Jacksonville" chat (Caleb + Henry's crew) stays separate.
     .then(() => createMarketOnce('nov11-jacksonville-nc', { marketName: 'Jacksonville NC', city: 'Jacksonville', state: 'NC' }))
+    // Owner 2026-11-29: Caleb's new Cumming, GA card (renamed from "Top bullyz" so the chat is #cumming).
+    .then(() => createMarketOnce('nov29-cumming', { marketName: 'Cumming', city: 'Cumming', state: 'GA' }))
     .catch((err) => console.error('[create-market]', err?.message || err));
   replayOct24Outage(readyAt).catch((err) => console.error('[replay] oct24 outage:', err?.message || err));
   fixOct29CalebHead().catch((err) => console.error('[fix] oct29 caleb:', err?.message || err));
