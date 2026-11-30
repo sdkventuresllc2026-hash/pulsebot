@@ -164,3 +164,30 @@ test('daily and weekly market views can be derived from market tags', () => {
   assert.equal(weeklyInMarket.length, 2);
   assert.equal(masterWeekly.length, 3);
 });
+
+// Owner 2026-11-30: #jacksonville-nc (Dlo's crew) showed as "Michigan" on the All Markets board. The Michigan market still
+// carries the old slug "jacksonville" and listed the chat too, and "jacksonville-nc" contains "jacksonville".
+test('a chat listed under two markets, or matched by name, goes to the market named like the chat', () => {
+  const existed = fs.existsSync(APPROVED_CHANNELS_PATH);
+  const original = existed ? fs.readFileSync(APPROVED_CHANNELS_PATH, 'utf8') : null;
+  fs.writeFileSync(APPROVED_CHANNELS_PATH, JSON.stringify({ channels: [], disabledChannelIds: [], markets: [
+    { marketId: 'jacksonville', marketName: 'Michigan', channelIds: ['MI', 'JX'] },
+    { marketId: 'jacksonville-nc', marketName: 'Jacksonville NC', channelIds: ['JX'] },
+  ] }), 'utf8');
+  try {
+    const { marketForChannel, inferMarketFromChannelName } = require('./deal-channels');
+    assert.equal(inferMarketForLog({ channelId: 'JX', channelName: 'jacksonville-nc' }).marketName, 'Jacksonville NC');
+    assert.equal(marketForChannel({ id: 'JX', name: 'jacksonville-nc' }).marketName, 'Jacksonville NC');
+    assert.equal(inferMarketFromChannelName('jacksonville-nc').marketName, 'Jacksonville NC');
+    assert.equal(inferMarketForLog({ channelName: 'jacksonville-nc' }).marketName, 'Jacksonville NC');
+    assert.equal(inferMarketForLog({ channelId: 'MI', channelName: 'michigan' }).marketName, 'Michigan');
+    // Every deal message re-registers its chat by name. That used to file #jacksonville-nc back under Michigan
+    // (undoing the 11/20 move). Now it lands on Jacksonville NC and leaves Michigan with only its own chat.
+    ensureDealChannelRegistered({ id: 'JX', name: 'jacksonville-nc' }, 'test');
+    assert.deepEqual(getMarketById('jacksonville').channelIds, ['MI']);
+    assert.deepEqual(getMarketById('jacksonville-nc').channelIds, ['JX']);
+  } finally {
+    if (existed) fs.writeFileSync(APPROVED_CHANNELS_PATH, original, 'utf8');
+    else fs.unlinkSync(APPROVED_CHANNELS_PATH);
+  }
+});

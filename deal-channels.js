@@ -391,28 +391,34 @@ function updateMarket(marketId, patch) {
   return market;
 }
 
-function marketForChannelId(channelId) {
+/** Owner 2026-11-30: the market named most like the chat. Exact slug first, then the longest market id inside the name,
+ *  so #jacksonville-nc is Jacksonville NC and never the old "jacksonville" slug the Michigan market still carries. */
+function marketNamedLike(markets, channelName) {
+  const lower = String(channelName || '').toLowerCase();
+  const slug = normalizeMarketId(channelName);
+  if (!slug) return null;
+  return markets.find((m) => m?.marketId === slug)
+    || markets.filter((m) => m?.marketId && lower.includes(m.marketId)).sort((a, b) => b.marketId.length - a.marketId.length)[0]
+    || null;
+}
+
+function marketForChannelId(channelId, channelName = null) {
   if (!channelId) return null;
   const id = String(channelId);
-  const found = readApprovedChannels().markets.find((m) => Array.isArray(m.channelIds) && m.channelIds.includes(id));
-  return found || null;
+  const listing = readApprovedChannels().markets.filter((m) => Array.isArray(m.channelIds) && m.channelIds.includes(id));
+  // A chat left listed under two markets (11/20 move of #jacksonville-nc): the one named like the chat wins.
+  return (listing.length > 1 && marketNamedLike(listing, channelName)) || listing[0] || null;
 }
 
 function marketForChannel(channel) {
-  return marketForChannelId(channel?.id);
+  return marketForChannelId(channel?.id, channel?.name);
 }
 
 function inferMarketFromChannelName(channelName) {
   const rules = getApprovedChannelRules();
   const lower = String(channelName || '').toLowerCase();
-  const slug = normalizeMarketId(channelName);
-
-  for (const market of rules.markets || []) {
-    if (!market?.marketId) continue;
-    if (slug === market.marketId || lower.includes(market.marketId)) {
-      return { marketId: market.marketId, marketName: market.marketName };
-    }
-  }
+  const named = marketNamedLike(rules.markets || [], channelName);
+  if (named) return { marketId: named.marketId, marketName: named.marketName };
 
   for (const sub of rules.nameSubstrings) {
     if (!sub || !lower.includes(sub)) continue;
@@ -426,7 +432,7 @@ function inferMarketFromChannelName(channelName) {
 }
 
 function inferMarketForLog(log) {
-  const mapped = marketForChannelId(log?.channelId);
+  const mapped = marketForChannelId(log?.channelId, log?.channelName);
   if (mapped) {
     return { marketId: mapped.marketId, marketName: mapped.marketName };
   }
