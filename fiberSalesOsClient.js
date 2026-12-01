@@ -201,8 +201,21 @@ async function fetchHousingNudges(fetchImpl = fetch) {
   }
 }
 
+/** Card = chat, instantly (owner 2026-12-01): a tiny "has the board changed" check, polled every minute. Never throws. */
+async function fetchBoardVersion(fetchImpl = fetch) {
+  if (!isFiberSalesOsConfigured()) return null;
+  try {
+    const response = await fetchImpl(`${osBaseUrl()}/api/internal/discord/board-version`, { headers: { 'x-pulse-os-secret': osSecret() } });
+    const json = await response.json().catch(() => null);
+    return response.ok ? json?.data?.version ?? null : null;
+  } catch {
+    return null;
+  }
+}
+
 module.exports = {
   fetchHousingNudges,
+  fetchBoardVersion,
   isFiberSalesOsConfigured,
   kickCanvassSync,
   postTfiberDiscordProof,

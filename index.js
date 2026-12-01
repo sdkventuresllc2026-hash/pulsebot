@@ -172,7 +172,7 @@ async function scopeLogsForViewer(logs, userId, member) {
   const scope = await boardScope.viewerScope(userId, isOwnerViewer(userId, member));
   return scope ? logs.filter(scope) : logs;
 }
-const { fetchAccessRoster, postOrderDetails } = require('./fiberSalesOsClient');
+const { fetchAccessRoster, postOrderDetails, fetchBoardVersion, clearAccessRosterCache } = require('./fiberSalesOsClient');
 
 /** Discord follows the blitz board (owner 2026-10-15): put linked people into their blitz chat. */
 async function seatFromBlitzBoard(guild) {
@@ -4033,6 +4033,18 @@ async function bootstrap() {
     };
     runAccessSync();
     setInterval(runAccessSync, 15 * 60 * 1000).unref?.();
+    // Card = chat, instantly (owner 2026-12-01): a card or seat change in the OS reaches Discord within a minute, not 15.
+    let boardVersion = null;
+    const runBoardWatch = async () => {
+      const v = await fetchBoardVersion();
+      if (!v || v === boardVersion) return;
+      const first = boardVersion === null;
+      boardVersion = v;
+      if (first) return; // startup already ran the full pass above
+      clearAccessRosterCache();
+      for (const guild of client.guilds.cache.values()) await seatFromBlitzBoard(guild).catch((err) => console.error(`[board] ${guild.name}: ${err?.message || err}`));
+    };
+    setInterval(() => runBoardWatch().catch(() => null), 60 * 1000).unref?.();
     // Personal invites (2026-10-15): a few minutes after approval, fibersales.co/discord has one.
     const runMint = () => { for (const g of client.guilds.cache.values()) runInviteMint(g).catch((err) => console.error(`[join] ${err?.message || err}`)); };
     runMint();
