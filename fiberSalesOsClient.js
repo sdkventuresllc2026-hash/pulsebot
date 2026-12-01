@@ -102,7 +102,7 @@ async function fetchAccessRosterNow(fetchImpl) {
     if (!response.ok || json?.error) return { ok: false, message: json?.error || `HTTP ${response.status}` };
     const active = json?.data?.active || [];
     require('./real-names').setFromRoster(active);
-    return { ok: true, active, inactive: json?.data?.inactive || [], doorsSyncedAt: json?.data?.doorsSyncedAt ?? null };
+    return { ok: true, active, inactive: json?.data?.inactive || [], doorsSyncedAt: json?.data?.doorsSyncedAt ?? null, blitzes: Array.isArray(json?.data?.blitzes) ? json.data.blitzes : null };
   } catch (err) {
     return { ok: false, message: err?.message || String(err) };
   }

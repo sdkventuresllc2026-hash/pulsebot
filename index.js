@@ -178,6 +178,106 @@ const { fetchAccessRoster, postOrderDetails } = require('./fiberSalesOsClient');
 async function seatFromBlitzBoard(guild) {
   const roster = await fetchAccessRoster();
   if (!roster.ok) return null;
+  // Card = chat (owner 2026-12-01). Live: renames, new chats and trims run before the seat pass, adds after it.
+  // One board pass at a time: two overlapping passes would create the same new chat twice.
+  const board = BOARD_SYNC_MODE !== 'off' && roster.blitzes && !boardSyncBusy;
+  if (board) boardSyncBusy = true;
+  try {
+    const done = board && BOARD_SYNC_MODE === 'live' ? await boardSyncBefore(guild, roster) : null;
+    const out = await seatAfterBoard(guild, roster);
+    if (board) await boardSyncAfter(guild, roster, done);
+    return out;
+  } finally {
+    if (board) boardSyncBusy = false;
+  }
+}
+
+const boardSync = require('./board-sync');
+const BOARD_SYNC_MODE = ['off', 'preview', 'live'].includes(String(process.env.PULSE_BOARD_SYNC || '').trim().toLowerCase())
+  ? String(process.env.PULSE_BOARD_SYNC).trim().toLowerCase() : 'preview';
+let boardSyncBusy = false;
+
+async function boardSyncPlan(guild, roster) {
+  const state = await boardSync.gatherBoardState(guild, roster, { botId: client.user.id, ...marketAccessOpts(), isExempt: (m) => isOwnerViewer(m.id, m) });
+  const plan = boardSync.planBoardSync(state);
+  // The card id is saved on the chat's market the first time its exact name matches, so a later card rename is found.
+  for (const l of plan.links) updateMarket(l.marketId, { blitzId: l.blitzId });
+  return plan;
+}
+
+/** Live only: renames, new chats, trims. Returns what was done plus failure lines. */
+async function boardSyncBefore(guild, roster) {
+  const plan = await boardSyncPlan(guild, roster);
+  const done = { renames: [], creates: [], removes: [], adds: [], failed: [] };
+  for (const r of plan.renames) {
+    if (r.blocked) { done.renames.push(r); continue; }
+    try {
+      const lines = await renameMarketEverywhere(guild, { query: r.marketId, newName: r.to, by: 'blitz board', fromBoard: true });
+      done.renames.push(r);
+      done.failed.push(...lines.filter((l) => l.startsWith('⚠️')));
+    } catch (err) { done.failed.push(`Could not rename #${r.chat}: ${err.message || err}`); }
+  }
+  for (const c of plan.creates) {
+    try {
+      const marketId = c.marketId || boardSync.uniqueMarketId(c.name, new Set(listMarkets().map((m) => m.marketId)));
+      const { ch } = await openBlitzChat(guild, { marketName: c.name, marketId, by: 'blitz board' });
+      updateMarket(marketId, { blitzId: c.cardId });
+      done.creates.push({ ...c, chat: ch.name });
+    } catch (err) { done.failed.push(`Could not open #${c.chat}: ${err.message || err}`); }
+  }
+  const relock = new Set();
+  const renamedTo = new Map(done.renames.filter((r) => !r.blocked).map((r) => [r.marketId, r.toChat]));
+  for (const r0 of plan.removes) {
+    const r = { ...r0, chat: renamedTo.get(r0.marketId) || r0.chat };
+    try {
+      // Same as /market manager-remove: change the record, then Discord roles follow it. Reps leave this market only.
+      marketAssignments.removeRepMarketAssignment(r.userId, r.marketId);
+      marketAssignments.removeManagerMarketAssignment(r.userId, r.marketId);
+      await marketAssignments.reconcileMemberMarketRoles(guild, r.userId);
+      relock.add(r.marketId);
+      done.removes.push(r);
+    } catch (err) { done.failed.push(`Could not remove ${realName(r.userId, r.userId)} from #${r.chat}: ${err.message || err}`); }
+  }
+  // Managers and hand adds can see a chat through their own channel permission, not the role. Re-lock the chat to
+  // its record (what /market sync does) so a removed person really loses it.
+  for (const marketId of relock) {
+    const m = listMarkets().find((x) => x.marketId === marketId);
+    for (const id of m?.channelIds || []) {
+      const ch = guild.channels.cache.get(id);
+      if (ch) await applyMarketChannelLock(ch, m, guild, client.user.id, marketAccessOpts()).catch((err) => done.failed.push(`Could not lock #${ch.name}: ${err.message || err}`));
+    }
+  }
+  return done;
+}
+
+/** After the seat pass. Preview: post the plan once per change. Live: seat whoever the seat pass left out (managers on
+ *  several cards), then post what was done. */
+async function boardSyncAfter(guild, roster, done) {
+  const plan = await boardSyncPlan(guild, roster);
+  const personName = (id) => realName(id, guild.members.cache.get(id)?.displayName || id);
+  if (!done) {
+    const text = boardSync.formatBoardSync(plan, { personName, preview: true });
+    const hash = require('crypto').createHash('sha1').update(text).digest('hex');
+    const st = joinMatch.load();
+    if (st.boardSyncHash === hash) return;
+    st.boardSyncHash = hash; joinMatch.save(st);
+    if (text) await notifyLog(guild, text);
+    return;
+  }
+  for (const a of plan.adds) {
+    if (!a.marketId) continue; // its chat could not be opened; reported above
+    try {
+      await blitzSeat.seatOne(guild, a.userId, a.marketId, a.manager, marketAccessOpts());
+      done.adds.push(a);
+    } catch (err) { done.failed.push(`Could not add ${personName(a.userId)} to #${a.chat}: ${err.message || err}`); }
+  }
+  const text = [boardSync.formatBoardSync(done, { personName, preview: false }), ...done.failed].filter(Boolean).join('\n');
+  console.log(`[board] ${guild.name}: ${done.renames.length} renamed, ${done.creates.length} new, ${done.removes.length} removed, ${done.adds.length} added, ${done.failed.length} failed`);
+  if (text) await notifyLog(guild, text.startsWith('Board sync') ? text.slice(0, 1990) : `Board sync\n${text}`.slice(0, 1990));
+}
+
+/** The add only seat pass (unchanged since 2026-10-15) plus its #pulse-log notes and onboarding DMs. */
+async function seatAfterBoard(guild, roster) {
   const out = await blitzSeat.seatAll(guild, roster, marketAccessOpts());
   console.log(`[seat] ${guild.name}: ${out.seated} seated${out.missingChats.size ? `, no chat for: ${[...out.missingChats].join(', ')}` : ''}`);
   if (out.lines.length) await notifyLog(guild, ['💬 Market channels (from the fibersales.co blitz board)', ...out.lines].join('\n'));
@@ -2856,8 +2956,10 @@ async function handleMarketRename(interaction) {
 }
 
 /** The whole move in one place (also run by owner-approved one-time moves): market record, chat name,
- *  the chat topic's location, role name, a note in the chat, and the blitz on fibersales.co. */
-async function renameMarketEverywhere(guild, { query, newName = '', isp = null, city = '', state = '', by = 'Pulse' }) {
+ *  the chat topic's location, role name, a note in the chat, and the blitz on fibersales.co.
+ *  fromBoard: the blitz board renamed the card, so the chat follows it. No note in the chat, and no blitz move sent
+ *  back to fibersales.co (the card already has the new name; sending the old one could rename a different card). */
+async function renameMarketEverywhere(guild, { query, newName = '', isp = null, city = '', state = '', by = 'Pulse', fromBoard = false }) {
   {
     const { market: m, previousName } = renameMarket(query, {
       marketName: newName || null,
@@ -2887,7 +2989,7 @@ async function renameMarketEverywhere(guild, { query, newName = '', isp = null, 
       if (location && channel.topic?.includes(' · ') && !channel.topic.startsWith(`${location} ·`)) {
         await channel.setTopic(channel.topic.replace(/^[^·]+·/, `${location} ·`)).catch(() => null);
       }
-      if (newName) await channel.send({ content: `Now knocking ${m.marketName}${location ? ` (${location})` : ''}.` }).catch(() => null);
+      if (newName && !fromBoard) await channel.send({ content: `Now knocking ${m.marketName}${location ? ` (${location})` : ''}.` }).catch(() => null);
     }
     if (newName && m.roleId) {
       const role = guild.roles.cache.get(m.roleId) || (await guild.roles.fetch(m.roleId).catch(() => null));
@@ -2895,6 +2997,7 @@ async function renameMarketEverywhere(guild, { query, newName = '', isp = null, 
       if (role && !role.name.endsWith(m.marketName)) await role.setName(role.name.includes(previousName) ? role.name.replace(previousName, m.marketName) : m.marketName, `/market rename by ${by}`).catch((err) => lines.push(`⚠️ Could not rename the role: ${err.message || err}`));
     }
 
+    if (fromBoard) return lines;
     const os = await postBlitzMove({ market: previousName, name: newName || null, location: location || null });
     if (os.ok && os.moved) lines.push(`✅ fibersales.co/blitzes updated: **${os.blitz?.name}**${os.blitz?.location ? ` · ${os.blitz.location}` : ''}.`);
     else if (os.ok) lines.push(`ℹ️ No blitz named **${previousName}** on fibersales.co/blitzes. Edit it there if one exists.`);
@@ -2939,15 +3042,30 @@ async function createMarketOnce(key, { marketName, city, state, isp = 'T-Fiber' 
   if (st.moved?.[key]) return;
   const guild = client.guilds.cache.get(process.env.GUILD_ID) || client.guilds.cache.first();
   if (!guild) return;
+  const { lines } = await openBlitzChat(guild, { marketName, city, state, isp, by: 'owner request' });
+  const st2 = joinMatch.load(); st2.moved = { ...(st2.moved || {}), [key]: new Date().toISOString() }; joinMatch.save(st2);
+  await seatFromBlitzBoard(guild).catch((err) => lines.push(`⚠️ Seat pass failed: ${err.message || err}`));
+  await notifyLog(guild, ['🆕 New blitz chat', ...lines].join('\n'));
+}
+
+/** Market + role + a chat under BLITZES locked to the role from the first second (createMarketOnce and the board
+ *  sync). marketId given = that market (the board passes its own); else an exact-name market is reused. A market
+ *  whose old chat still exists gets it reopened, history kept. No location or ISP = the topic is left alone. */
+async function openBlitzChat(guild, { marketName, marketId = null, city = null, state = null, isp = null, by }) {
   await guild.channels.fetch().catch(() => null);
   const F = PermissionsBitField.Flags;
   const blitzes = guild.channels.cache.find((c) => c.type === ChannelType.GuildCategory && /^blitzes$/i.test(c.name));
-  const found = resolveMarket(marketName);
-  const market = found && found.matchedBy !== 'fuzzy' ? found.market : addMarket({ marketName, isp, createdBy: 'owner request' }).market;
-  updateMarket(market.marketId, { marketName, isp, city, state, active: true });
+  let market;
+  if (marketId) market = listMarkets().find((m) => m.marketId === marketId) || addMarket({ marketName, marketId, isp, createdBy: by }).market;
+  else {
+    const found = resolveMarket(marketName);
+    market = found && found.matchedBy !== 'fuzzy' ? found.market : addMarket({ marketName, isp, createdBy: by }).market;
+  }
+  updateMarket(market.marketId, { marketName, active: true, ...(isp ? { isp } : {}), ...(city ? { city } : {}), ...(state ? { state } : {}) });
   await ensureMarketRole(guild, resolveMarket(market.marketId).market);
-  const location = `${city}, ${state}`;
-  const topic = `${location} · ${isp}. Log a deal: post your speed, like 1g or 2g, with ${joinMatch.TFIBER_PROOF_SHOT}.`;
+  const location = [city, state].filter(Boolean).join(', ');
+  const where = location ? ` (${location})` : '';
+  const topic = location && isp ? `${location} · ${isp}. Log a deal: post your speed, like 1g or 2g, with ${joinMatch.TFIBER_PROOF_SHOT}.` : null;
   const lines = [];
   let ch = null;
   for (const id of resolveMarket(market.marketId).market.channelIds || []) {
@@ -2955,25 +3073,23 @@ async function createMarketOnce(key, { marketName, city, state, isp = 'T-Fiber' 
     if (ch) break;
   }
   if (ch) {
-    if (blitzes && ch.parentId !== blitzes.id) await ch.setParent(blitzes.id, { lockPermissions: false, reason: `reopened for ${marketName} (owner request)` });
-    lines.push(`✅ Reopened #${ch.name} for **${marketName}** (${location}), history kept.`);
+    if (blitzes && ch.parentId !== blitzes.id) await ch.setParent(blitzes.id, { lockPermissions: false, reason: `reopened for ${marketName} (${by})` });
+    lines.push(`✅ Reopened #${ch.name} for **${marketName}**${where}, history kept.`);
   } else {
     ch = await guild.channels.create({
-      name: market.marketId, type: ChannelType.GuildText, parent: blitzes?.id, topic,
+      name: normalizeMarketId(marketName), type: ChannelType.GuildText, parent: blitzes?.id, ...(topic ? { topic } : {}),
       permissionOverwrites: [
         { id: guild.roles.everyone.id, deny: [F.ViewChannel] },
         { id: client.user.id, allow: [F.ViewChannel, F.SendMessages, F.ReadMessageHistory, F.ManageChannels, F.ManageRoles, F.ManageMessages] },
       ],
-      reason: `New blitz ${marketName} (owner request)`,
+      reason: `New blitz ${marketName} (${by})`,
     });
-    connectChannelToMarket({ channel: ch, marketId: market.marketId, connectedBy: 'owner request' });
-    lines.push(`✅ Created #${ch.name} for **${marketName}** (${location}).`);
+    connectChannelToMarket({ channel: ch, marketId: market.marketId, connectedBy: by });
+    lines.push(`✅ Created #${ch.name} for **${marketName}**${where}.`);
   }
   await applyMarketChannelLock(ch, resolveMarket(market.marketId).market, guild, client.user.id, marketAccessOpts());
-  await ch.setTopic(topic).catch(() => null);
-  const st2 = joinMatch.load(); st2.moved = { ...(st2.moved || {}), [key]: new Date().toISOString() }; joinMatch.save(st2);
-  await seatFromBlitzBoard(guild).catch((err) => lines.push(`⚠️ Seat pass failed: ${err.message || err}`));
-  await notifyLog(guild, ['🆕 New blitz chat', ...lines].join('\n'));
+  if (topic) await ch.setTopic(topic).catch(() => null);
+  return { market: resolveMarket(market.marketId).market, ch, lines };
 }
 
 const MOVE_BTN = 'pulse:move:';

@@ -117,6 +117,14 @@ function removeManagerMarketAssignment(userId, marketId) {
   return { marketId: target.marketId, marketName: target.marketName, remaining: getManagerMarkets(id) };
 }
 
+/** Remove a REP from ONE market (the board sync trims a chat to its card). Their other markets are untouched. */
+function removeRepMarketAssignment(userId, marketId) {
+  const id = String(userId);
+  const target = mustResolve(marketId);
+  updateMarket(target.marketId, { repUserIds: repsOf(target).filter((u) => u !== id) });
+  return { marketId: target.marketId, marketName: target.marketName };
+}
+
 /** Remove a user from every market record, rep and manager alike. */
 function removeAllAssignments(userId) {
   const id = String(userId);
@@ -183,6 +191,7 @@ module.exports = {
   assignRepMarket,
   addManagerMarketAssignment,
   removeManagerMarketAssignment,
+  removeRepMarketAssignment,
   removeAllAssignments,
   reconcileMemberMarketRoles,
 };

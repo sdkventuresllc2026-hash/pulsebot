@@ -2,7 +2,8 @@
  * Discord follows the blitz board (owner 2026-10-15): no /market add for managers to learn.
  * A linked person on an active blitz on fibersales.co gets that blitz's chat. Blitz name = chat
  * (market) name, exact match only. Reps get exactly one chat (a blitz move moves them); managers
- * ADD the chat to the ones they have. Nobody on no blitz is touched; nothing here ever un-seats.
+ * ADD the chat to the ones they have. Nobody on no blitz is touched; nothing here ever un-seats
+ * (board-sync.js trims chats to their card, behind PULSE_BOARD_SYNC).
  *
  * planSeat() is pure (unit-tested); seatAll() applies plans after each access-sync pass.
  */
@@ -47,6 +48,16 @@ function noCardPeople(guild, roster) {
   return [...out.values()];
 }
 
+/** Seat one person in one chat: managers ADD it, reps move to it (exactly one). Also used by the board sync. */
+async function seatOne(guild, userId, marketId, isManager, { managerRoleId } = {}) {
+  if (isManager) marketAssignments.addManagerMarketAssignment(userId, marketId);
+  else {
+    marketAssignments.assignRepMarket(userId, marketId);
+    await assignRepToMarket(guild, userId, marketId, { managerRoleId });
+  }
+  await marketAssignments.reconcileMemberMarketRoles(guild, userId);
+}
+
 async function seatAll(guild, roster, { managerRoleId, log = console.log } = {}) {
   const seats = blitzByDiscordId(roster);
   const out = { seated: 0, lines: [], seatedPeople: [], missingChats: new Set(), noCard: noCardPeople(guild, roster) };
@@ -64,12 +75,7 @@ async function seatAll(guild, roster, { managerRoleId, log = console.log } = {})
     if (plan.action === 'no_chat') { out.missingChats.add(blitz); continue; }
     if (plan.action === 'none') continue;
     try {
-      if (plan.action === 'manager') marketAssignments.addManagerMarketAssignment(userId, plan.marketId);
-      else {
-        marketAssignments.assignRepMarket(userId, plan.marketId);
-        await assignRepToMarket(guild, userId, plan.marketId, { managerRoleId });
-      }
-      await marketAssignments.reconcileMemberMarketRoles(guild, userId);
+      await seatOne(guild, userId, plan.marketId, plan.action === 'manager', { managerRoleId });
       out.seated++;
       out.lines.push(`💬 ${member.displayName} → #${blitz} channel (on the ${blitz} blitz)`);
       const mk = exactMarket(blitz);
@@ -81,4 +87,4 @@ async function seatAll(guild, roster, { managerRoleId, log = console.log } = {})
   return out;
 }
 
-module.exports = { planSeat, blitzByDiscordId, seatAll, noCardPeople };
+module.exports = { planSeat, blitzByDiscordId, seatAll, seatOne, noCardPeople };
