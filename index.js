@@ -257,6 +257,7 @@ async function boardSyncAfter(guild, roster, done) {
   const personName = (id) => realName(id, guild.members.cache.get(id)?.displayName || id);
   if (!done) {
     const text = boardSync.formatBoardSync(plan, { personName, preview: true });
+    if (text) console.log(`[board preview]\n${text}`); // every pass, logs only, so the plan can be read with railway logs
     const hash = require('crypto').createHash('sha1').update(text).digest('hex');
     const st = joinMatch.load();
     if (st.boardSyncHash === hash) return;
