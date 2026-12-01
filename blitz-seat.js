@@ -31,7 +31,10 @@ function planSeat(m, blitz, market) {
 
 function exactMarket(name) {
   const r = resolveMarket(name);
-  return r && r.matchedBy !== 'fuzzy' ? r.market : null;
+  if (!r || r.matchedBy === 'fuzzy') return null;
+  // An id match counts only when the chat still carries that name: ids outlive renames (id "carolinas" is #baton-rouge).
+  if (r.matchedBy === 'id' && String(r.market.marketName || '').trim().toLowerCase() !== String(name).trim().toLowerCase()) return null;
+  return r.market;
 }
 
 /** Linked, working (roster `invite`), in the server, and on no blitz card under any of their records. */
