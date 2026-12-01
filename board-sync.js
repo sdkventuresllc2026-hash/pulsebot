@@ -44,7 +44,8 @@ function planBoardSync({ cards, markets = [], chatMembers = {}, exemptIds = new 
       // Exact name only (never fuzzy), and never a chat that belongs to another active card.
       const free = markets.filter((m) => !claimed.has(m.marketId) && (!m.blitzId || !activeIds.has(m.blitzId)));
       const lower = String(card.name).trim().toLowerCase();
-      market = free.find((m) => String(m.marketName || '').trim().toLowerCase() === lower) || free.find((m) => m.marketId === slug(card.name));
+      // Display name only, never the market id: ids outlive renames (old #carolinas is now #baton-rouge, id "carolinas").
+      market = free.find((m) => String(m.marketName || '').trim().toLowerCase() === lower);
       if (market) plan.links.push({ marketId: market.marketId, blitzId: card.id });
     }
     if (market) claimed.add(market.marketId);
@@ -118,7 +119,7 @@ async function gatherBoardState(guild, roster, { botId, managerRoleId, isExempt 
   const chatMembers = {};
   for (const m of listMarkets()) {
     const channels = (m.channelIds || []).map((id) => guild.channels.cache.get(id)).filter(Boolean);
-    markets.push({ marketId: m.marketId, marketName: m.marketName, blitzId: m.blitzId || null, chat: channels[0]?.name || null });
+    markets.push({ marketId: m.marketId, marketName: m.marketName, blitzId: m.boardCardId || null, chat: channels[0]?.name || null });
     // Who can see it: the record (reps + managers), the market role, and anyone given the channel by hand.
     const ids = new Set([...(m.repUserIds || []), ...(m.managerUserIds || [])].map(String));
     if (m.roleId) guild.roles.cache.get(m.roleId)?.members?.forEach((mem) => ids.add(mem.id));

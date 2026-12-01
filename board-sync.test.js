@@ -108,3 +108,15 @@ test('new market ids never reuse a taken id', () => {
   assert.equal(uniqueMarketId('Clayton', new Set(['clayton', 'clayton-2'])), 'clayton-3');
   assert.equal(uniqueMarketId('Lexington SC', new Set()), 'lexington-sc');
 });
+
+test('a card never claims a chat by its old market id: "Carolinas" card vs #baton-rouge (id carolinas) gets a new chat', () => {
+  const plan = planBoardSync({
+    cards: [{ id: 'don', name: 'Carolinas', members: ['kai'] }],
+    markets: [market('carolinas', 'Baton Rouge', { chat: 'baton-rouge' })],
+    chatMembers: { carolinas: ['br1', 'br2'] },
+  });
+  assert.deepEqual(plan.links, []);
+  assert.deepEqual(plan.renames, []);
+  assert.equal(plan.removes.length, 0, 'nobody leaves Baton Rouge');
+  assert.deepEqual(plan.creates, [{ cardId: 'don', name: 'Carolinas', marketId: null, chat: 'carolinas' }]);
+});

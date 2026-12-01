@@ -201,7 +201,7 @@ async function boardSyncPlan(guild, roster) {
   const state = await boardSync.gatherBoardState(guild, roster, { botId: client.user.id, ...marketAccessOpts(), isExempt: (m) => isOwnerViewer(m.id, m) });
   const plan = boardSync.planBoardSync(state);
   // The card id is saved on the chat's market the first time its exact name matches, so a later card rename is found.
-  for (const l of plan.links) updateMarket(l.marketId, { blitzId: l.blitzId });
+  for (const l of plan.links) updateMarket(l.marketId, { boardCardId: l.blitzId });
   return plan;
 }
 
@@ -221,7 +221,7 @@ async function boardSyncBefore(guild, roster) {
     try {
       const marketId = c.marketId || boardSync.uniqueMarketId(c.name, new Set(listMarkets().map((m) => m.marketId)));
       const { ch } = await openBlitzChat(guild, { marketName: c.name, marketId, by: 'blitz board' });
-      updateMarket(marketId, { blitzId: c.cardId });
+      updateMarket(marketId, { boardCardId: c.cardId });
       done.creates.push({ ...c, chat: ch.name });
     } catch (err) { done.failed.push(`Could not open #${c.chat}: ${err.message || err}`); }
   }
