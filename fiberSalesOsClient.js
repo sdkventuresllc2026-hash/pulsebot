@@ -78,6 +78,24 @@ async function postBlitzMove({ market, name, location }, fetchImpl = fetch) {
   }
 }
 
+/** /market add on a chat that follows a card: put the person on that card too (owner 2026-12-03). Never throws. */
+async function postBlitzSeat({ blitzId, discordUserId }, fetchImpl = fetch) {
+  if (!isFiberSalesOsConfigured()) return { ok: false, message: 'OS not configured' };
+  try {
+    const response = await fetchImpl(`${osBaseUrl()}/api/internal/discord/blitz-seat`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-pulse-os-secret': osSecret() },
+      body: JSON.stringify({ blitzId, discordUserId }),
+    });
+    const json = await response.json().catch(() => null);
+    if (!response.ok || json?.error) return { ok: false, message: json?.error || `HTTP ${response.status}` };
+    if (json?.data?.added) clearAccessRosterCache(); // the next board pass must see the new seat
+    return { ok: true, ...(json?.data || {}) };
+  } catch (err) {
+    return { ok: false, message: err?.message || String(err) };
+  }
+}
+
 // Owner 2026-11-24 (Vercel CPU pause): seven timers asked the OS for the same roster every 3 to 15 minutes. One shared copy,
 // at most 5 minutes old, serves them all. A link (postDiscordLink) clears it; Set My Name / who-is taps pass { fresh: true }.
 const ROSTER_TTL_MS = 5 * 60 * 1000;
@@ -227,4 +245,5 @@ module.exports = {
   postInviteCodes,
   postRosterCheck,
   postBlitzLifecycle,
+  postBlitzSeat,
 };

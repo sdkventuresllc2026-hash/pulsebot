@@ -120,3 +120,12 @@ test('a card never claims a chat by its old market id: "Carolinas" card vs #bato
   assert.equal(plan.removes.length, 0, 'nobody leaves Baton Rouge');
   assert.deepEqual(plan.creates, [{ cardId: 'don', name: 'Carolinas', marketId: null, chat: 'carolinas' }]);
 });
+
+test('cardSeatText: what /market add says about the card', () => {
+  const { cardSeatText } = require('./board-sync');
+  assert.equal(cardSeatText(null), 'This chat has no blitz card, so nothing else changes.');
+  assert.equal(cardSeatText({ ok: true, added: true, card: 'Jacksonville NC' }, 'Jacksonville NC'), 'Also put on the Jacksonville NC card, so the chat keeps them.');
+  assert.equal(cardSeatText({ ok: true, already: true }, 'Clayton'), 'Already on the Clayton card.');
+  assert.match(cardSeatText({ ok: true, added: false, reason: 'not linked to an active person' }, 'Clayton'), /^⚠ Could not put them on the Clayton card \(not linked to an active person\)\. Add them on fibersales\.co/);
+  assert.match(cardSeatText({ ok: false, message: 'HTTP 500' }, 'Clayton'), /\(HTTP 500\)/);
+});

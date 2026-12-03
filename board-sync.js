@@ -134,4 +134,12 @@ async function gatherBoardState(guild, roster, { botId, managerRoleId, isExempt 
   return { cards, markets, chatMembers, exemptIds, managerIds, linkedIds };
 }
 
-module.exports = { planBoardSync, formatBoardSync, gatherBoardState, uniqueMarketId, slug };
+/** What /market add says about the card (owner 2026-12-03). res = postBlitzSeat result, or null when the chat has no card. */
+function cardSeatText(res, cardName) {
+  if (!res) return 'This chat has no blitz card, so nothing else changes.';
+  if (res.ok && res.added) return `Also put on the ${res.card || cardName} card, so the chat keeps them.`;
+  if (res.ok && res.already) return `Already on the ${res.card || cardName} card.`;
+  return `⚠ Could not put them on the ${cardName} card (${res.reason || res.message || 'unknown'}). Add them on fibersales.co or the bot takes them back out.`;
+}
+
+module.exports = { cardSeatText, planBoardSync, formatBoardSync, gatherBoardState, uniqueMarketId, slug };

@@ -108,6 +108,7 @@ const {
   deleteMarket,
   renameMarket,
   resolveMarket,
+  getMarketById,
   APPROVED_CHANNELS_PATH,
 } = require('./deal-channels');
 const { liveCardForChat } = require('./archive-guard');
@@ -154,7 +155,7 @@ const {
   deriveLeaderboardMovement,
   buildLeaderboardContext,
 } = require('./gamification-engine');
-const { postTfiberDiscordProof, postBlitzMove, postRosterCheck, postBlitzLifecycle, kickCanvassSync } = require('./fiberSalesOsClient');
+const { postTfiberDiscordProof, postBlitzMove, postBlitzSeat, postRosterCheck, postBlitzLifecycle, kickCanvassSync } = require('./fiberSalesOsClient');
 const accessSync = require('./access-sync');
 const blitzSeat = require('./blitz-seat');
 const doorBoard = require('./door-board');
@@ -2888,6 +2889,13 @@ async function handleMarketCreate(interaction) {
   }
 }
 
+/** Put a hand-added person on the card their new chat follows. Returns the line to show (cardSeatText). */
+async function seatOnMarketCard(marketId, discordUserId) {
+  const m = getMarketById(marketId);
+  if (!m?.boardCardId) return boardSync.cardSeatText(null);
+  return boardSync.cardSeatText(await postBlitzSeat({ blitzId: m.boardCardId, discordUserId }), m.marketName);
+}
+
 /** /market add — the one that actually saves time: real name + market access in a single step.
  *  Setting the nickname HERE is the whole point. Assigning a role is something Discord already
  *  does natively; capturing who the cryptic username belongs to is what it cannot do, and skipping
@@ -2921,13 +2929,16 @@ async function handleMarketAdd(interaction) {
     if (recon?.remove?.length) lines.push(`Removed ${recon.remove.length} market role(s) with no assignment on record`);
     console.log(auditLine({ actorId: interaction.user.id, action: 'market.add.applied', marketId, targetUserId: user.id, result: 'OK', detail: `nickname=${nicknameSet}` }));
     lines.push(`Added to **${market.marketName}** (<@&${roleId}>)`);
-    // Hand moves show in #pulse-log too (2026-10-19: Ben Foran landed in Virginia with no trace).
-    await notifyLog(interaction.guild, `✋ **${realName}** added to the ${market.marketName} channel by hand (/market add by ${interaction.member?.displayName || interaction.user.username}). The blitz board is not changed.`);
     // Access sync (2026-10-15): a market add is a manager vouching for them; make sure the OS agrees
     // and the Member role follows, instead of a second manual step.
     const access = await accessSync.reconcileOne(interaction.guild, user.id).catch(() => null);
     if (access?.action === 'grant' || access?.action === 'link_and_grant') lines.push('Member role granted (matches the org chart)');
     else if (access?.reason === 'unknown to the OS') lines.push('⚠ Not on the org chart yet: approve them in fibersales.co and the team channels open automatically');
+    // Card = chat (2026-12-03): a hand add onto a card's chat goes on the card too, or board sync takes them back out.
+    const cardText = await seatOnMarketCard(market.marketId, user.id);
+    lines.push(cardText);
+    // Hand moves show in #pulse-log too (2026-10-19: Ben Foran landed in Virginia with no trace).
+    await notifyLog(interaction.guild, `✋ **${realName}** added to the ${market.marketName} channel by hand (/market add by ${interaction.member?.displayName || interaction.user.username}). ${cardText}`);
     lines.push('They can see that market\'s channel only.');
     await interaction.editReply({ content: `✅ <@${user.id}>\n• ${lines.join('\n• ')}` });
   } catch (err) {
@@ -3421,7 +3432,8 @@ async function handleAdminAssignRep(interaction) {
       marketId,
       marketAccessOpts(),
     );
-    await notifyLog(interaction.guild, `✋ <@${rep.id}> added to the ${market.marketName} channel by hand (by ${interaction.member?.displayName || interaction.user.username}). The blitz board is not changed.`);
+    const cardText = await seatOnMarketCard(market.marketId, rep.id);
+    await notifyLog(interaction.guild, `✋ <@${rep.id}> added to the ${market.marketName} channel by hand (by ${interaction.member?.displayName || interaction.user.username}). ${cardText}`);
     await interaction.editReply({
       content: [
         `Assigned <@${rep.id}> to **${market.marketName}**.`,
