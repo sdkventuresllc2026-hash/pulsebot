@@ -152,7 +152,7 @@ test('wins: a first run or a new day seeds quietly, then a first sale ever posts
   let s = b.winsPass({ state: null, today: TODAY, people, logs: [] });
   assert.equal(s.posts.length, 0);
   s = b.winsPass({ state: s.state, today: TODAY, people, logs: logsFor('micah', 1, TODAY) });
-  assert.deepEqual(s.posts.map((p) => p.content), ['🍒 CHERRYPOP 🍒\nFirst deal for <@micah> in Clayton.\nThe first one is the hardest. Welcome to the ramp.']);
+  assert.deepEqual(s.posts.map((p) => p.content), ['🍒 CHERRYPOP 🍒\n<@micah> is on the board in Clayton. Welcome to the ramp']);
   const again = b.winsPass({ state: s.state, today: TODAY, people, logs: logsFor('micah', 2, TODAY) });
   assert.equal(again.posts.length, 0, 'second sale is not a moment');
   const seeded = b.winsPass({ state: { day: '2026-12-08', counts: {} }, today: TODAY, people, logs: logsFor('micah', 3, TODAY) });
@@ -181,13 +181,13 @@ test('wins: 10, 15 and 20 texts, highest only when several cross at once, each o
   const hist = logsFor('jordan', 30, '2026-11-02'); // best 30: no personal best in play
   const at = (n) => [...hist, ...logsFor('jordan', n, TODAY)];
   let s = b.winsPass({ state: live({ jordan: 9 }), today: TODAY, people, logs: at(10) });
-  assert.deepEqual(s.posts.map((p) => p.content), ['10 SPOT 🔥\n<@jordan> has 10 deals today in Slidell.']);
+  assert.deepEqual(s.posts.map((p) => p.content), ['10 SPOT 🔥 <@jordan> has 10 today in Slidell']);
   s = b.winsPass({ state: s.state, today: TODAY, people, logs: at(15) });
-  assert.deepEqual(s.posts.map((p) => p.content), ['15 today for <@jordan> in Slidell.\nThat\'s a monster day.']);
+  assert.deepEqual(s.posts.map((p) => p.content), ['15 today for <@jordan> in Slidell 🔥']);
   s = b.winsPass({ state: s.state, today: TODAY, people, logs: at(20) });
-  assert.deepEqual(s.posts.map((p) => p.content), ['20 today for <@jordan> in Slidell.\nOne for the record books.']);
+  assert.deepEqual(s.posts.map((p) => p.content), ['20 today for <@jordan> in Slidell. Unreal']);
   const jump = b.winsPass({ state: live({ jordan: 8 }), today: TODAY, people, logs: at(21) });
-  assert.deepEqual(jump.posts.map((p) => p.content), ['21 today for <@jordan> in Slidell.\nOne for the record books.'], 'count is the board count');
+  assert.deepEqual(jump.posts.map((p) => p.content), ['21 today for <@jordan> in Slidell. Unreal'], 'count is the board count');
   const later = b.winsPass({ state: { ...jump.state, counts: { jordan: 9 } }, today: TODAY, people, logs: at(12) });
   assert.equal(later.posts.length, 0, '10 and 15 were marked done with the 20');
 });
@@ -196,14 +196,14 @@ test('wins: personal best text; with a threshold it rides under it in one post; 
   const t = person('tyler');
   const hist = logsFor('tyler', 6, '2026-11-14');
   let s = b.winsPass({ state: live({ tyler: 6 }), today: TODAY, people: [t], logs: [...hist, ...logsFor('tyler', 7, TODAY)] });
-  assert.deepEqual(s.posts.map((p) => p.content), ['New personal best for <@tyler>.\n7 deals today in Slidell. Old best was 6 on Nov 14.']);
+  assert.deepEqual(s.posts.map((p) => p.content), ['New PB for <@tyler>, 7 today in Slidell (old best 6 on Nov 14)']);
   s = b.winsPass({ state: s.state, today: TODAY, people: [t], logs: [...hist, ...logsFor('tyler', 8, TODAY)] });
   assert.equal(s.posts.length, 0, 'once per rep per day');
 
   const j = person('jordan');
   const h2 = logsFor('jordan', 9, '2026-11-14');
   const ten = b.winsPass({ state: live({ jordan: 9 }), today: TODAY, people: [j], logs: [...h2, ...logsFor('jordan', 10, TODAY)] });
-  assert.deepEqual(ten.posts.map((p) => p.content), ['10 SPOT 🔥\n<@jordan> has 10 deals today in Slidell.\nOld best was 9 on Nov 14.']);
+  assert.deepEqual(ten.posts.map((p) => p.content), ['10 SPOT 🔥 <@jordan> has 10 today in Slidell\nNew PB (old best 9 on Nov 14)']);
 });
 
 test('wins: personal best skips when Pulse history starts more than 7 days after the OS start day, or there is no start day', () => {

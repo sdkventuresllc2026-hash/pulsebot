@@ -291,13 +291,14 @@ const ALWAYS_POST = new Set(['t20', 't15', 't10']); // past the daily cap too
 const PB_COVER_DAYS = 7; // Pulse history must start within a week of the OS start day for a best to be trusted
 const inCrew = (crew) => (crew ? ` in ${crew}` : '');
 const winsLine = {
-  t20: (tag, n, crew) => `${n} today for ${tag}${inCrew(crew)}.\nOne for the record books.`,
-  t15: (tag, n, crew) => `${n} today for ${tag}${inCrew(crew)}.\nThat's a monster day.`,
-  t10: (tag, n, crew) => `10 SPOT 🔥\n${tag} has ${n} deals today${inCrew(crew)}.`,
-  pb: (tag, n, crew, best) => `New personal best for ${tag}.\n${n} deals today${inCrew(crew)}. ${oldBest(best)}`,
-  first: (tag, _n, crew) => `🍒 CHERRYPOP 🍒\nFirst deal for ${tag}${inCrew(crew)}.\nThe first one is the hardest. Welcome to the ramp.`,
+  t20: (tag, n, crew) => `${n} today for ${tag}${inCrew(crew)}. Unreal`,
+  t15: (tag, n, crew) => `${n} today for ${tag}${inCrew(crew)} 🔥`,
+  t10: (tag, n, crew) => `10 SPOT 🔥 ${tag} has ${n} today${inCrew(crew)}`,
+  pb: (tag, n, crew, best) => `New PB for ${tag}, ${n} today${inCrew(crew)} (${oldBest(best)})`,
+  first: (tag, _n, crew) => `🍒 CHERRYPOP 🍒\n${tag} is on the board${inCrew(crew)}. Welcome to the ramp`,
 };
-const oldBest = (best) => `Old best was ${best.count} on ${shortDay(best.day)}.`;
+const oldBest = (best) => `old best ${best.count} on ${shortDay(best.day)}`;
+const pbAddOn = (best) => `New PB (${oldBest(best)})`; // threshold and best together: one post
 
 /** best: human → { count, day } best day before `today` (earliest day it was reached). first: human → first Pulse log day. */
 function historyBefore(logs, idToHuman, today) {
@@ -356,7 +357,7 @@ function winsPass({ state, today, people, logs }) {
       const lead = ORDER.find((m) => hit.includes(m));
       const crew = p.crew || crewFallback.get(p.key) || '';
       const lines = [winsLine[lead](tagOf(p), c, crew, b)];
-      if (lead !== 'pb' && hit.includes('pb')) lines.push(oldBest(b)); // threshold and best together: one post
+      if (lead !== 'pb' && hit.includes('pb')) lines.push(pbAddOn(b)); // threshold and best together: one post
       candidates.push({ board, lead, content: lines.join('\n'), userIds: p.discordId ? [p.discordId] : [] });
     }
   }
@@ -379,7 +380,7 @@ function winsSamples(tag) {
   return [
     winsLine.first(tag, 1, 'Clayton'),
     winsLine.t10(tag, 10, 'Slidell'),
-    `${winsLine.t10(tag, 10, 'Slidell')}\n${oldBest(best)}`,
+    `${winsLine.t10(tag, 10, 'Slidell')}\n${pbAddOn(best)}`,
     winsLine.t15(tag, 15, 'Slidell'),
     winsLine.t20(tag, 20, 'Slidell'),
     winsLine.pb(tag, 7, 'Slidell', { count: 6, day: '2026-11-14' }),
