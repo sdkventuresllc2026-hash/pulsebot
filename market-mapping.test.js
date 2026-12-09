@@ -191,3 +191,32 @@ test('a chat listed under two markets, or matched by name, goes to the market na
     else fs.unlinkSync(APPROVED_CHANNELS_PATH);
   }
 });
+
+test('#jacksonville-nc renamed #jacksonville stays Jacksonville NC; Michigan gives up the old id once', () => {
+  const existed = fs.existsSync(APPROVED_CHANNELS_PATH);
+  const original = existed ? fs.readFileSync(APPROVED_CHANNELS_PATH, 'utf8') : null;
+  fs.writeFileSync(APPROVED_CHANNELS_PATH, JSON.stringify({ channels: [], disabledChannelIds: [], markets: [
+    { marketId: 'jacksonville', marketName: 'Michigan', channelIds: ['MI'], repUserIds: ['r1'] },
+    { marketId: 'jacksonville-nc', marketName: 'Jacksonville', channelIds: ['JX'] },
+  ] }), 'utf8');
+  try {
+    const { changeMarketId } = require('./deal-channels');
+    // Before the id change: the chat is filed by its channel id, not by the name that equals Michigan's old id.
+    ensureDealChannelRegistered({ id: 'JX', name: 'jacksonville' }, 'test');
+    assert.deepEqual(getMarketById('jacksonville-nc').channelIds, ['JX']);
+    assert.deepEqual(getMarketById('jacksonville').channelIds, ['MI']);
+    assert.equal(changeMarketId('jacksonville', 'michigan', 'Wrong Name').ok, false);
+    assert.equal(changeMarketId('jacksonville', 'jacksonville-nc', 'Michigan').ok, false);
+    assert.equal(changeMarketId('jacksonville', 'michigan', 'Michigan').ok, true);
+    assert.equal(getMarketById('jacksonville'), null);
+    assert.deepEqual(getMarketById('michigan').repUserIds, ['r1']);
+    assert.equal(inferMarketForLog({ channelId: 'MI', channelName: 'michigan' }).marketId, 'michigan');
+    ensureDealChannelRegistered({ id: 'JX', name: 'jacksonville' }, 'test');
+    assert.equal(inferMarketForLog({ channelId: 'JX', channelName: 'jacksonville' }).marketName, 'Jacksonville');
+    assert.equal(resolveMarket('Jacksonville').market.marketId, 'jacksonville-nc');
+    assert.equal(changeMarketId('jacksonville', 'michigan', 'Michigan').ok, false); // second run does nothing
+  } finally {
+    if (existed) fs.writeFileSync(APPROVED_CHANNELS_PATH, original, 'utf8');
+    else fs.unlinkSync(APPROVED_CHANNELS_PATH);
+  }
+});

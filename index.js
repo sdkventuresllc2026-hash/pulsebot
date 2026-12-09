@@ -95,6 +95,7 @@ const {
   unapproveDealChannel,
   addMarket,
   updateMarket,
+  changeMarketId,
   listMarkets,
   marketForChannel,
   connectChannelToMarket,
@@ -3050,6 +3051,18 @@ async function connectChannelOnce(key, channelId, marketId) {
   await notifyLog(guild, [`🔗 #${ch.name} now belongs to **${market.marketName}**${removedFrom ? ` (was ${removedFrom})` : ''}.`, lock?.ok ? 'Locked to the crew role.' : `⚠️ Lock failed: ${lock?.err?.message || 'unknown'}`].join(' '));
 }
 
+/** Owner 2026-12-09: Michigan gives up the old "jacksonville" id so DLO's chat can be #jacksonville. Once; refuses if the
+ *  market was renamed or the new id is taken, and says so in #pulse-log. */
+async function changeMarketIdOnce(key, oldId, newId, expectName) {
+  const st = joinMatch.load();
+  if (st.moved?.[key]) return;
+  const guild = client.guilds.cache.get(process.env.GUILD_ID) || client.guilds.cache.first();
+  if (!guild) return;
+  const res = changeMarketId(oldId, newId, expectName);
+  const st2 = joinMatch.load(); st2.moved = { ...(st2.moved || {}), [key]: new Date().toISOString() }; joinMatch.save(st2);
+  await notifyLog(guild, res.ok ? `🔁 ${expectName} market id is now \`${newId}\` (was \`${oldId}\`). People, chats and deals stay the same.` : `⚠️ ${expectName} market id not changed: ${res.reason}.`);
+}
+
 async function createMarketOnce(key, { marketName, city, state, isp = 'T-Fiber' }) {
   const st = joinMatch.load();
   if (st.moved?.[key]) return;
@@ -3856,6 +3869,7 @@ const onClientReady = async () => {
   replayOct19Hammond().catch((err) => console.error('[replay] oct19:', err?.message || err));
   logOct20AlexLile300().catch((err) => console.error('[fix] oct20 alex:', err?.message || err));
   connectChannelOnce('nov20-jacksonville-nc', '1570120883211870280', 'jacksonville-nc').catch((err) => console.error('[move]', err?.message || err));
+  changeMarketIdOnce('dec09-michigan-id', 'jacksonville', 'michigan', 'Michigan').catch((err) => console.error('[move]', err?.message || err));
   moveOnce('oct19-slidell', 'Baton Rouge', { newName: 'Slidell', city: 'Slidell', state: 'LA' }).catch((err) => console.error('[move]', err?.message || err));
   // Owner 2026-10-29: the Slidell crew sells in Pensacola, FL (22 of 28 orders this week); then the daily lifecycle.
   moveOnce('oct29-pensacola', 'Slidell', { newName: 'Pensacola', city: 'Pensacola', state: 'FL' }).catch((err) => console.error('[move]', err?.message || err))

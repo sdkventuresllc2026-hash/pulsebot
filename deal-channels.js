@@ -193,11 +193,15 @@ function ensureDealChannelRegistered(channel, actorId = 'auto') {
   if (!target?.id || typeof target.name !== 'string') {
     return { ok: false, reason: 'invalid_channel' };
   }
+  // A chat already filed under a market stays there (owner 2026-12-09, #jacksonville-nc renamed #jacksonville): its name
+  // can match another market's old id, and re-filing by name moved it on every deal. Re-connecting still clears a
+  // second listing.
+  const mapped = marketForChannelId(target.id, target.name);
   const rules = getApprovedChannelRules();
-  if (!channelNameMatchesDealRules(target.name, rules)) {
+  if (!mapped && !channelNameMatchesDealRules(target.name, rules)) {
     return { ok: false, reason: 'name_mismatch' };
   }
-  const inferred = inferMarketFromChannelName(target.name);
+  const inferred = mapped ? { marketId: mapped.marketId, marketName: mapped.marketName } : inferMarketFromChannelName(target.name);
   if (inferred) {
     connectChannelToMarket({
       channel: target,
@@ -389,6 +393,23 @@ function updateMarket(marketId, patch) {
   Object.assign(market, patch, { updatedAt: new Date().toISOString() });
   writeApprovedChannels(data);
   return market;
+}
+
+/**
+ * Give a market a new id (owner 2026-12-09: Michigan still carried the old "jacksonville" id, so the NC chat could not be
+ * named #jacksonville). Only when the market still has the expected name and the new id is free. People, channels and
+ * roles live on the record and move with it; deal logs find their market by channel, so history follows.
+ */
+function changeMarketId(oldId, newId, expectName) {
+  const data = readApprovedChannels();
+  const market = data.markets.find((m) => m.marketId === oldId);
+  if (!market) return { ok: false, reason: `no market ${oldId}` };
+  if (String(market.marketName || '').trim().toLowerCase() !== String(expectName).trim().toLowerCase()) return { ok: false, reason: `${oldId} is named ${market.marketName}` };
+  if (data.markets.some((m) => m.marketId === newId)) return { ok: false, reason: `${newId} is taken` };
+  market.marketId = newId;
+  market.updatedAt = new Date().toISOString();
+  writeApprovedChannels(data);
+  return { ok: true, market };
 }
 
 /** Owner 2026-11-30: the market named most like the chat. Exact slug first, then the longest market id inside the name,
@@ -619,6 +640,7 @@ module.exports = {
   ensureDefaultMarkets,
   deleteMarket,
   updateMarket,
+  changeMarketId,
   addMarket,
   marketForChannelId,
   marketForChannel,
