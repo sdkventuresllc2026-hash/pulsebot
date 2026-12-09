@@ -129,4 +129,53 @@ async function reconcileOne(guild, userId, opts = {}) {
   return plan;
 }
 
-module.exports = { planMember, indexRoster, reconcileAccess, reconcileOne, squash };
+// ---------- "Selling" role (Danny 2026-12-09): #wins and #leaderboard for reps who sold in the last 30 days ----------
+// Behind SELLING_ROLE_SYNC=1. Danny makes the role and the channel permissions; the bot only adds and removes the role.
+const SELLING_ROLE = 'Selling';
+const SELLING_DAYS = 30;
+const SELLING_PROTECTED = new Set(['Owner', 'Manager', 'Pulse', 'Bot']); // managers see the channels through Manager
+const etDay = (d) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(d);
+const daysBetween = (a, b) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86_400_000);
+
+/**
+ * Pure. members: [{ id, isBot, roleNames, outranksBot, hasSelling }]; roster from fetchAccessRoster; today = ET day.
+ * Returns [{ id, action: 'add' | 'remove' }], or null when the read failed or the OS has no lastSale yet (change nothing).
+ */
+function planSellingRole(members, roster, today) {
+  if (!roster?.ok || !Array.isArray(roster.active) || !roster.active.length || roster.active.some((p) => !('lastSale' in p))) return null;
+  const selling = new Set(roster.active.filter((p) => p.discordUserId && p.lastSale && daysBetween(p.lastSale, today) <= SELLING_DAYS).map((p) => p.discordUserId));
+  const out = [];
+  for (const m of members) {
+    if (m.isBot || m.outranksBot || m.roleNames.some((r) => SELLING_PROTECTED.has(r))) continue;
+    const should = selling.has(m.id);
+    if (should && !m.hasSelling) out.push({ id: m.id, action: 'add' });
+    if (!should && m.hasSelling) out.push({ id: m.id, action: 'remove' });
+  }
+  return out;
+}
+
+/** Whole-server pass, part of the 15 minute access sync. Does nothing at all unless SELLING_ROLE_SYNC=1. */
+async function syncSellingRole(guild, { env = process.env, log = console.log, fetchImpl, now = new Date() } = {}) {
+  if (env.SELLING_ROLE_SYNC !== '1') return null;
+  const role = guild.roles.cache.find((r) => r.name === SELLING_ROLE);
+  if (!role) { log(`[selling] no "${SELLING_ROLE}" role in ${guild.name}, nothing done`); return null; }
+  const roster = await fetchAccessRoster(fetchImpl);
+  const members = await guild.members.fetch();
+  const botTop = guild.members.me.roles.highest.position;
+  const shapes = [...members.values()].map((m) => ({ ...shapeOf(m, botTop, null), hasSelling: m.roles.cache.has(role.id) }));
+  const plan = planSellingRole(shapes, roster, etDay(now));
+  if (!plan) { log(`[selling] OS roster unavailable or has no lastSale, nothing changed`); return null; }
+  const out = { added: 0, removed: 0 };
+  for (const { id, action } of plan) {
+    const member = members.get(id);
+    try {
+      if (action === 'add') { await member.roles.add(role, 'Selling: a sale in the last 30 days'); out.added++; }
+      else { await member.roles.remove(role, 'Selling: no sale in the last 30 days'); out.removed++; }
+    } catch (err) {
+      log(`[selling] ${member?.displayName || id}: ${err?.message || err}`);
+    }
+  }
+  return out;
+}
+
+module.exports = { planMember, indexRoster, reconcileAccess, reconcileOne, squash, planSellingRole, syncSellingRole };

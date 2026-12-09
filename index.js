@@ -4183,6 +4183,8 @@ async function bootstrap() {
           const out = await accessSync.reconcileAccess(guild);
           await seatFromBlitzBoard(guild).catch((err) => console.error(`[seat] ${guild.name}: ${err?.message || err}`));
           await runWhoIsPass(guild).catch((err) => console.error(`[whois] ${guild.name}: ${err?.message || err}`));
+          const selling = await accessSync.syncSellingRole(guild).catch((err) => console.error(`[selling] ${guild.name}: ${err?.message || err}`));
+          if (selling) console.log(`[selling] ${guild.name}: +${selling.added} −${selling.removed}`);
           if (!out) continue;
           console.log(`[access] ${guild.name}: +${out.granted} −${out.stripped} (linked ${out.linked}), ${out.skipped} unchanged`);
           if (out.lines.length) await notifyLog(guild, ['🔐 Access sync (org chart → Discord)', ...out.lines].join('\n'));
