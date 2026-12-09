@@ -3,13 +3,14 @@
  * welcome and #wins moments. TEST ONLY: every post goes through sendBoardPost, which posts to BOARDS_TEST_CHANNEL_ID and
  * nowhere else; with that unset nothing posts. Real channels come in a later change, after Danny approves.
  *
- * Cards: this build posts the standard's text board (its "picture fails" state, mocks 25, 34, 35). The image card is a
- * later next/og route in the OS (STANDARD 4.5).
+ * Cards: the OS draws each card (next/og, STANDARD 4.5); it goes out in the lock screen fallback layout. When the card
+ * fails, the standard's text board posts instead (its "picture fails" state, mocks 25, 34, 35).
  *
  * Data: doors from the OS access roster (Canvass, doorsToday) and the OS doors route (Monday week). Sales from Pulse's
  * own deal log, only deals on the board with proof received where proof is needed (STANDARD 3, shared rules).
  */
 const fs = require('fs');
+const { MessageFlags } = require('discord.js');
 const { dataPath } = require('./paths');
 
 const ET = 'America/New_York';
@@ -30,8 +31,9 @@ async function sendBoardPost(guild, { label = '', content, userIds = [], compone
   if (!id || !content) return { sent: false, reason: id ? 'empty' : 'off' };
   const ch = guild.channels.cache.get(id) || (await guild.channels.fetch(id).catch(() => null));
   if (!ch || !ch.isTextBased?.()) return { sent: false, reason: 'no test channel in this server' };
-  if (label) await ch.send({ content: `-# Test: ${label}`, allowedMentions: { parse: [] } });
-  await ch.send({ content, ...(components ? { components } : {}), ...(files ? { files } : {}), allowedMentions: { parse: [], users: userIds.filter((u) => pingIds.includes(u)) } });
+  // No link previews: the "Full board on fibersales.co" link would pull in the site's embed under every post.
+  if (label) await ch.send({ content: `-# Test: ${label}`, flags: MessageFlags.SuppressEmbeds, allowedMentions: { parse: [] } });
+  await ch.send({ content, ...(components ? { components } : {}), ...(files ? { files } : {}), flags: MessageFlags.SuppressEmbeds, allowedMentions: { parse: [], users: userIds.filter((u) => pingIds.includes(u)) } });
   return { sent: true };
 }
 
@@ -104,6 +106,13 @@ function salesByUser(logs, from, to = from) {
   }
   return out;
 }
+/**
+ * Tag only people still in the server (1.4): discordId becomes the first of their linked ids that is a current member,
+ * else null, so they show as their plain name and never as a broken @unknown-user. ids stay whole for counting sales.
+ */
+function tagOnlyMembers(people, isMember) {
+  return people.map((p) => ({ ...p, discordId: p.ids.find((id) => isMember(id)) || null }));
+}
 const salesOf = (p, sales) => p.ids.reduce((n, id) => n + (sales.get(id) || 0), 0);
 
 // ---------- ranking (ported from build-v10.mjs) ----------
@@ -124,7 +133,7 @@ const rowLine = (r, crew = false) => `${r.rank} ${r.name}${crew ? `, ${r.crew}` 
 function crewBoardText({ crew, day, asOf, quarter, rows }) {
   const all = onBoard(rows);
   if (!all.some((r) => r.doors > 0)) return null; // nobody knocked: no post
-  const shown = upTo(all, 10), top = upTo(all, 3);
+  const shown = upTo(all, 10), top = upTo(all.filter((r) => r.doors > 0), 3); // never tag anyone at 0 doors (1.4)
   const zeros = rows.filter((r) => r.inCanvass && r.doors === 0 && r.sales === 0).map((r) => r.name).sort();
   // No doors names only on the final board, only when 3 or more knocked, never when "more" are off the list (1.6).
   const zeroLine = zeros.length && quarter === 'Final' && all.length >= 3 && all.length === shown.length ? `No doors tonight: ${andList(zeros)}` : null;
@@ -136,7 +145,11 @@ function crewBoardText({ crew, day, asOf, quarter, rows }) {
     all.length > 1 ? totalLine(sum(all, 'doors'), sum(all, 'sales'), all.length) : null, // one person: no total (24)
     LINK,
   ];
-  return { content: lines.filter(Boolean).join('\n'), userIds: idsOf(top) };
+  // Alt text (3, shared rules): "Doors tonight, Slidell, Tue, Dec 8, Q4, as of 8:31 PM. 1 Jordan Hale, 84 doors, 2 sales..."
+  const more = all.length - shown.length;
+  const alt = sentences([`Doors tonight, ${crew}, ${day}, ${quarter === 'Final' ? 'final' : quarter}, as of ${asOf}`, ...shown.map((r) => rowLine(r)),
+    more ? `And ${more} more with doors on fibersales.co` : null, zeroLine, all.length > 1 ? totalLine(sum(all, 'doors'), sum(all, 'sales'), all.length) : null]);
+  return { content: lines.filter(Boolean).join('\n'), userIds: idsOf(top), alt };
 }
 
 /** Company board text (3.2, mock 34). rows: everyone in the group, with crew. Null when fewer than 2 knocked. */
@@ -152,7 +165,8 @@ function companyBoardText({ day, asOf, rows }) {
     also.length ? `-# Also on the board: ${also.map(tagOf).join(' ')}` : null,
     LINK,
   ];
-  return { content: lines.filter(Boolean).join('\n'), userIds: idsOf([...top, ...also]) };
+  const alt = sentences([`Doors tonight, top ${Math.min(10, shown.length)}, ${day}, as of ${asOf}`, ...shown.map((r) => rowLine(r, true)), totalLine(sum(all, 'doors'), sum(all, 'sales'), all.length)]);
+  return { content: lines.filter(Boolean).join('\n'), userIds: idsOf([...top, ...also]), alt };
 }
 
 // Monday: most effective = fewest doors per sale, to the whole door, from 150 doors and 3 sales (3.3).
@@ -175,6 +189,7 @@ function mondayText({ range, rows }) {
       content: [`Most doors last week: ${andList(md.map(tagOf))}, ${fmt(md[0].doors)}.`, total,
         `-# Next week, most effective goes to the fewest doors per sale from ${MIN_DOORS} doors and ${MIN_SALES} sales.`, LINK].join('\n'),
       userIds: idsOf(md),
+      alt: sentences([`Last week, ${range}`, `Most doors: ${andList(md.map((r) => r.name))}, ${fmt(md[0].doors)}`, total]),
     };
   }
   const champs = top.filter((r) => r.rank === 1), rest = top.filter((r) => r.rank > 1);
@@ -211,8 +226,8 @@ function groupCard(rows, crew = false) {
   return { rows: worked.map((r) => cardRow(r, crew)), groupTotal: sum(worked, 'doors'), groupSales: sum(worked, 'sales'), groupReps: worked.length };
 }
 /** The board in words for the picture's alt text: every line but the tag line and the small lines. */
-const altText = (content) => content.split('\n').slice(1).filter((l) => !l.startsWith('-#'))
-  .map((l) => l.replace(/\*\*/g, '').trim()).map((l) => (/[.!?]$/.test(l) ? l : `${l}.`)).join(' ').slice(0, 1000);
+const sentences = (lines) => lines.filter(Boolean).map((l) => l.replace(/\*\*/g, '').trim()).map((l) => (/[.!?]$/.test(l) ? l : `${l}.`)).join(' ').slice(0, 1000);
+const altText = (content) => sentences(content.split('\n').slice(1).filter((l) => !l.startsWith('-#')));
 /**
  * Lock screen fallback layout (3, shared rules): a classic message, tag line and small lines in content, card attached.
  * No PNG (fetch failed, timed out, or the card was refused): the post goes out as the text board, unchanged.
@@ -401,7 +416,7 @@ module.exports = {
   ET, LINK, WELCOME_TEXT,
   boardsTestChannelId, sendBoardPost, sendBoardCard, withCard, altText,
   dayKey, hourIn, lastWeek, tzForState, quarterWord,
-  buildPeople, salesByUser, countedLogs,
+  buildPeople, tagOnlyMembers, salesByUser, countedLogs,
   crewBoardText, companyBoardText, mondayText, effective,
   crewPosts, companyPosts, mondayPosts, groupLabel,
   winsPass, winsSamples,

@@ -3994,6 +3994,16 @@ const boards = require('./discord-boards');
 const { fetchDoorsBetween } = require('./fiberSalesOsClient');
 
 /** Danny never shows on a board (same rule as the door board): the Owner role, or the owner's names. */
+/** Board people, tagged only when they are in the server now. The wins pass runs every minute, so it reads the cache
+ *  (kept whole by member events and the 15 minute access fetch); a failed fetch also falls back to the cache. */
+async function boardsPeople(guild, active, { fresh = true } = {}) {
+  const members = fresh ? await guild.members.fetch().catch(() => guild.members.cache) : guild.members.cache;
+  const people = boards.buildPeople(active, boardsExclude(guild));
+  const gone = people.filter((p) => p.discordId && !members.has(p.discordId));
+  if (gone.length) console.log(`[boards] tagged as plain names, not in the server: ${gone.map((p) => p.name).join(', ')}`);
+  return boards.tagOnlyMembers(people, (id) => members.has(id));
+}
+
 function boardsExclude(guild) {
   const ownerIds = new Set(guild.members.cache.filter((m) => m.roles.cache.some((r) => r.name === 'Owner')).map((m) => m.id));
   return (p) => Boolean(p.discordUserId && ownerIds.has(p.discordUserId)) || /^(seungeon|danny)\b/i.test(p.name || '');
@@ -4014,7 +4024,7 @@ async function boardsSnapshot(guild) {
   return {
     ok: true, at, roster,
     fresh: doorBoard.syncIsFresh(roster.doorsSyncedAt, at.getTime()),
-    people: boards.buildPeople(roster.active, boardsExclude(guild)),
+    people: await boardsPeople(guild, roster.active),
     logs: approvedDealLogs(activeDealLogs(data)),
   };
 }
@@ -4083,7 +4093,7 @@ async function runWinsPass(guild) {
   const st = boards.loadState();
   const out = boards.winsPass({
     state: st.wins, today: fmtDateInTz(new Date(), getTimeZone()),
-    people: boards.buildPeople(roster.active, boardsExclude(guild)), logs: approvedDealLogs(activeDealLogs(data)),
+    people: await boardsPeople(guild, roster.active, { fresh: false }), logs: approvedDealLogs(activeDealLogs(data)),
   });
   boards.saveState({ ...boards.loadState(), wins: out.state }); // saved before posting: a failed send never posts twice
   for (const post of out.posts) {

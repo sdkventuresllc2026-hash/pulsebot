@@ -44,11 +44,15 @@ test('never touches bots, Owner/Manager holders, or anyone above the bot; unknow
 const { planSellingRole, syncSellingRole } = require('./access-sync');
 const TODAY = '2026-12-09';
 const sellRoster = { ok: true, active: [
-  { name: 'Recent Rep', kind: 'rep', discordUserId: 'r1', lastSale: '2026-12-07' },
-  { name: 'Day Thirty', kind: 'rep', discordUserId: 'd30', lastSale: '2026-11-09' },
-  { name: 'Day Thirtyone', kind: 'rep', discordUserId: 'd31', lastSale: '2026-11-08' },
-  { name: 'Never Sold', kind: 'rep', discordUserId: 'n0', lastSale: null },
-  { name: 'Big Manager', kind: 'manager', discordUserId: 'mg', lastSale: '2026-12-08' },
+  { name: 'Recent Rep', kind: 'rep', discordUserId: 'r1', lastSale: '2026-12-07', since: '2026-01-05' },
+  { name: 'Day Thirty', kind: 'rep', discordUserId: 'd30', lastSale: '2026-11-09', since: '2026-01-05' },
+  { name: 'Day Thirtyone', kind: 'rep', discordUserId: 'd31', lastSale: '2026-11-08', since: '2026-01-05' },
+  { name: 'Never Sold', kind: 'rep', discordUserId: 'n0', lastSale: null, since: '2026-01-05' },
+  { name: 'Big Manager', kind: 'manager', discordUserId: 'mg', lastSale: '2026-12-08', since: '2026-01-05' },
+  { name: 'New Joiner', human: 'new joiner', kind: 'rep', discordUserId: 'j30', lastSale: null, since: '2026-11-09' },
+  { name: 'Old Joiner', human: 'old joiner', kind: 'rep', discordUserId: 'j31', lastSale: null, since: '2026-11-08' },
+  { name: 'Two Records', human: 'two records', kind: 'rep', discordUserId: null, lastSale: null, since: '2026-12-01' },
+  { name: 'Two Records', human: 'two records', kind: 'manager', discordUserId: 'tr', lastSale: null, since: '2025-06-01' },
 ] };
 const mem = (id, roles = ['Member'], hasSelling = false) => ({ id, isBot: false, roleNames: roles, outranksBot: false, hasSelling });
 
@@ -62,6 +66,11 @@ test('selling: Owner, Manager, Pulse and Bot holders and bots are never touched'
   const members = ['Owner', 'Manager', 'Pulse', 'Bot'].map((r) => mem('n0', ['Member', r, 'Selling'], true));
   members.push(mem('mg', ['Manager']), { ...mem('d31', [], true), isBot: true }, { ...mem('d31', [], true), outranksBot: true });
   assert.deepEqual(planSellingRole(members, sellRoster, TODAY), []);
+});
+
+test('selling: joined in the last 30 ET days also gets it (day 30 in, day 31 out), from the earliest record', () => {
+  const plan = planSellingRole([mem('j30'), mem('j31', ['Member', 'Selling'], true), mem('tr', ['Member', 'Selling'], true)], sellRoster, TODAY);
+  assert.deepEqual(plan, [{ id: 'j30', action: 'add' }, { id: 'j31', action: 'remove' }, { id: 'tr', action: 'remove' }]);
 });
 
 test('selling: a failed read or an OS without lastSale changes nothing', () => {

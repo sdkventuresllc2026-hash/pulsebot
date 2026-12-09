@@ -83,7 +83,7 @@ test('crew board: one person, tie at 3, nobody knocked, a sale with 0 doors, no 
   assert.equal(b.crewBoardText({ crew: 'X', day: 'd', asOf: 't', quarter: 'Q4', rows: [r('A A', 0), r('B B', 0, 1)] }), null, 'nobody knocked: no post');
   const sold = b.crewBoardText({ crew: 'X', day: 'd', asOf: 't', quarter: 'Q4', rows: [r('A A', 9), { ...r('Wade Kessler', 0, 1), discordId: null }] });
   assert.match(sold.content, /\n2 Wade Kessler, 0 doors, 1 sale\n/);
-  assert.match(sold.content, /^Tonight's top 2: <@A3> Wade Kessler\n/, 'no link: plain name, no @');
+  assert.match(sold.content, /^Tonight's top: <@A3>\n/, 'a sale at 0 doors is a row, never a tag (1.4)');
 });
 
 // ---------- company board ----------
@@ -283,7 +283,8 @@ test('cards: with a PNG the message is the tag line and small lines, card attach
   assert.equal(g.sent[0].content, "Tonight's top 2: <@1> <@2>\n" + b.LINK);
   assert.equal(g.sent[0].files[0].attachment, png);
   assert.equal(g.sent[0].files[0].name, 'card.png');
-  assert.match(g.sent[0].files[0].description, /^Doors tonight, Slidell, Tue, Dec 8\. As of 8:31 PM, Q4\. 1 Jordan Hale, 84 doors, 2 sales\./);
+  assert.equal(g.sent[0].files[0].description, 'Doors tonight, Slidell, Tue, Dec 8, Q4, as of 8:31 PM. 1 Jordan Hale, 84 doors, 2 sales. 2 Trent Calloway, 77 doors. 161 doors, 2 sales from 2 reps.');
+  assert.ok(g.sent.every((m) => m.flags === 4), 'no link preview under any post (SuppressEmbeds)');
   assert.deepEqual(g.sent[0].allowedMentions, { parse: [], users: [] });
 });
 
@@ -320,4 +321,30 @@ test('cards: OS client returns null on a refused card, a bad status or a timeout
   } finally {
     for (const [k, v] of [['FIBERSALES_OS_URL', keep.u], ['PULSE_OS_SECRET', keep.s]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
   }
+});
+
+test('tags: only current server members are tagged, anyone else shows as their plain name', () => {
+  const people = [{ name: 'Gone Rep', ids: ['old', 'new'], discordId: 'old' }, { name: 'Left Rep', ids: ['x'], discordId: 'x' }];
+  const out = b.tagOnlyMembers(people, (id) => id === 'new');
+  assert.deepEqual(out.map((p) => p.discordId), ['new', null]);
+  const text = b.crewBoardText({ crew: 'Clayton', day: 'Tue, Dec 8', asOf: '9:31 PM', quarter: 'Final', rows: [
+    { name: 'Left Rep', discordId: null, doors: 40, sales: 0, inCanvass: true }, { name: 'Here Rep', discordId: '7', doors: 30, sales: 0, inCanvass: true }] });
+  assert.equal(text.content.split('\n')[0], "Tonight's top 2: Left Rep <@7>");
+  assert.deepEqual(text.userIds, ['7']);
+});
+
+test('alt text: company and Monday nobody qualifies read the card in words', () => {
+  const co = b.companyBoardText({ day: 'Tue, Dec 8', asOf: '9:31 PM ET', rows: [
+    { name: 'Jordan Hale', discordId: '1', crew: 'Slidell', doors: 84, sales: 2 }, { name: 'Kellen Ames', discordId: '2', crew: 'Jacksonville NC', doors: 79, sales: 0 }] });
+  assert.equal(co.alt, 'Doors tonight, top 2, Tue, Dec 8, as of 9:31 PM ET. 1 Jordan Hale, Slidell, 84 doors, 2 sales. 2 Kellen Ames, Jacksonville NC, 79 doors. 163 doors, 2 sales from 2 reps.');
+  const mon = b.mondayText({ range: 'Nov 30 to Dec 6', rows: [
+    { name: 'Reggie Fontaine', discordId: '1', doors: 228, sales: 1 }, { name: 'A B', discordId: '2', doors: 100, sales: 0 }, { name: 'C D', discordId: '3', doors: 50, sales: 0 }] });
+  assert.equal(mon.alt, 'Last week, Nov 30 to Dec 6. Most doors: Reggie Fontaine, 228. 378 doors, 1 sale from 3 reps.');
+});
+
+test('crew board: a sale with 0 doors is never in the tag line (1.4)', () => {
+  const out = b.crewBoardText({ crew: 'Coats', day: 'Tue, Dec 8', asOf: '9:31 PM', quarter: 'Final', rows: [
+    { name: 'Al One', discordId: '1', doors: 40, sales: 0, inCanvass: true }, { name: 'Bo Two', discordId: '2', doors: 30, sales: 0, inCanvass: true },
+    { name: 'Cy Zero', discordId: '3', doors: 0, sales: 1, inCanvass: true }] });
+  assert.equal(out.content.split('\n')[0], "Tonight's top 2: <@1> <@2>");
 });

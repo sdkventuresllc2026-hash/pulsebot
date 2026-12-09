@@ -129,7 +129,7 @@ async function reconcileOne(guild, userId, opts = {}) {
   return plan;
 }
 
-// ---------- "Selling" role (Danny 2026-12-09): #wins and #leaderboard for reps who sold in the last 30 days ----------
+// ---------- "Selling" role (Danny 2026-12-09): #wins and #leaderboard for reps who sold or joined in the last 30 days ----------
 // Behind SELLING_ROLE_SYNC=1. Danny makes the role and the channel permissions; the bot only adds and removes the role.
 const SELLING_ROLE = 'Selling';
 const SELLING_DAYS = 30;
@@ -139,11 +139,18 @@ const daysBetween = (a, b) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.pa
 
 /**
  * Pure. members: [{ id, isBot, roleNames, outranksBot, hasSelling }]; roster from fetchAccessRoster; today = ET day.
+ * Selling = a sale in the last 30 ET days, or joined (OS start day) in the last 30, Danny 2026-12-09. Day 30 is in.
  * Returns [{ id, action: 'add' | 'remove' }], or null when the read failed or the OS has no lastSale yet (change nothing).
  */
 function planSellingRole(members, roster, today) {
   if (!roster?.ok || !Array.isArray(roster.active) || !roster.active.length || roster.active.some((p) => !('lastSale' in p))) return null;
-  const selling = new Set(roster.active.filter((p) => p.discordUserId && p.lastSale && daysBetween(p.lastSale, today) <= SELLING_DAYS).map((p) => p.discordUserId));
+  // One human, many records: a sale on any of them, or a start day (the earliest record's OS creation day) in the window.
+  const keyOf = (p) => p.human || squash(p.name);
+  const start = new Map();
+  for (const p of roster.active) if (p.since && (!start.has(keyOf(p)) || p.since < start.get(keyOf(p)))) start.set(keyOf(p), p.since);
+  const recent = (day) => Boolean(day) && daysBetween(day, today) <= SELLING_DAYS;
+  const humans = new Set(roster.active.filter((p) => recent(p.lastSale) || recent(start.get(keyOf(p)))).map(keyOf));
+  const selling = new Set(roster.active.filter((p) => p.discordUserId && humans.has(keyOf(p))).map((p) => p.discordUserId));
   const out = [];
   for (const m of members) {
     if (m.isBot || m.outranksBot || m.roleNames.some((r) => SELLING_PROTECTED.has(r))) continue;
@@ -169,8 +176,8 @@ async function syncSellingRole(guild, { env = process.env, log = console.log, fe
   for (const { id, action } of plan) {
     const member = members.get(id);
     try {
-      if (action === 'add') { await member.roles.add(role, 'Selling: a sale in the last 30 days'); out.added++; }
-      else { await member.roles.remove(role, 'Selling: no sale in the last 30 days'); out.removed++; }
+      if (action === 'add') { await member.roles.add(role, 'Selling: a sale or a start in the last 30 days'); out.added++; }
+      else { await member.roles.remove(role, 'Selling: no sale and no start in the last 30 days'); out.removed++; }
     } catch (err) {
       log(`[selling] ${member?.displayName || id}: ${err?.message || err}`);
     }
