@@ -74,12 +74,18 @@ function buildPeople(active, exclude = () => false) {
   const byHuman = new Map();
   for (const r of active || []) {
     const key = r.human || cleanName(r.name).toLowerCase();
-    const p = byHuman.get(key) || { key, name: cleanName(r.name), ids: [], discordId: null, crew: null, board: null, doorsToday: null, excluded: false };
+    const p = byHuman.get(key) || { key, name: cleanName(r.name), ids: [], discordId: null, crew: null, board: null, doorsToday: null, excluded: false, since: null, repRows: 0, osSaleKnown: true, osFirstSale: null };
     if (r.discordUserId && !p.ids.includes(r.discordUserId)) p.ids.push(r.discordUserId);
     p.discordId = p.discordId || r.discordUserId || null;
     p.crew = p.crew || r.blitz || null;
     if (r.board && boardRank(r.board) > boardRank(p.board)) p.board = r.board;
     if (r.doorsToday != null) p.doorsToday = Math.max(p.doorsToday ?? 0, r.doorsToday);
+    if (r.since && (!p.since || r.since < p.since)) p.since = r.since; // start day in the OS: the earliest record
+    if (r.kind === 'rep') {
+      p.repRows++;
+      if (r.firstSale === undefined) p.osSaleKnown = false; // an OS without the field: never guess
+      else if (r.firstSale && (!p.osFirstSale || r.firstSale < p.osFirstSale)) p.osFirstSale = r.firstSale;
+    }
     if (exclude(r)) p.excluded = true;
     byHuman.set(key, p);
   }
@@ -279,19 +285,21 @@ function groupLabel(board, active) {
   return names.length ? `${andList(names)}'s group` : board;
 }
 
-// ---------- #wins moments (3.4, wording and order wait on Danny's yes) ----------
-const ORDER = ['monster', 'ten', 'pb', 'took1', 'first'];
-const ALWAYS_POST = new Set(['monster', 'ten']); // past the daily cap too
+// ---------- #wins moments (3.4, Danny's texts 2026-12-09) ----------
+const ORDER = ['t20', 't15', 't10', 'pb', 'first'];
+const ALWAYS_POST = new Set(['t20', 't15', 't10']); // past the daily cap too
+const PB_COVER_DAYS = 7; // Pulse history must start within a week of the OS start day for a best to be trusted
+const inCrew = (crew) => (crew ? ` in ${crew}` : '');
 const winsLine = {
-  monster: (tag, n, crew) => `**Monster day.** ${tag} just hit ${n} sales in ${crew}.`,
-  ten: (tag, n, crew) => `**Ten spot.** ${tag} just hit ${n} sales in ${crew}.`,
-  pb: (tag, n, crew) => `**Personal best.** ${tag} just hit ${n} sales in ${crew}.`,
-  took1: (tag, n) => `**Took #1.** ${tag} leads the group today with ${n} sales.`,
-  first: (tag, _n, crew) => `**First deal.** ${tag} just got a first sale in ${crew}.`,
+  t20: (tag, n, crew) => `${n} today for ${tag}${inCrew(crew)}.\nOne for the record books.`,
+  t15: (tag, n, crew) => `${n} today for ${tag}${inCrew(crew)}.\nThat's a monster day.`,
+  t10: (tag, n, crew) => `10 SPOT 🔥\n${tag} has ${n} deals today${inCrew(crew)}.`,
+  pb: (tag, n, crew, best) => `New personal best for ${tag}.\n${n} deals today${inCrew(crew)}. ${oldBest(best)}`,
+  first: (tag, _n, crew) => `🍒 CHERRYPOP 🍒\nFirst deal for ${tag}${inCrew(crew)}.\nThe first one is the hardest. Welcome to the ramp.`,
 };
-const oldBestLine = (best) => `-# Old best was ${best.count} on ${shortDay(best.day)}.`;
+const oldBest = (best) => `Old best was ${best.count} on ${shortDay(best.day)}.`;
 
-/** human → { count, day } best day before `today` (earliest day it was reached), and who sold before today at all. */
+/** best: human → { count, day } best day before `today` (earliest day it was reached). first: human → first Pulse log day. */
 function historyBefore(logs, idToHuman, today) {
   const perDay = new Map();
   for (const l of countedLogs(logs)) {
@@ -300,13 +308,14 @@ function historyBefore(logs, idToHuman, today) {
     const k = `${h}|${d}`;
     perDay.set(k, (perDay.get(k) || 0) + 1);
   }
-  const best = new Map();
+  const best = new Map(), first = new Map();
+  for (const l of logs || []) { const h = idToHuman.get(l.userId), d = logDay(l); if (h && d && (!first.has(h) || d < first.get(h))) first.set(h, d); }
   for (const [k, count] of perDay) {
     const [h, day] = k.split('|');
     const b = best.get(h);
     if (!b || count > b.count || (count === b.count && day < b.day)) best.set(h, { count, day });
   }
-  return best;
+  return { best, first };
 }
 
 /**
@@ -323,34 +332,35 @@ function winsPass({ state, today, people, logs }) {
 
   const prev = state.counts || {};
   const done = Object.fromEntries(Object.entries(state.done || {}).map(([k, v]) => [k, [...v]]));
-  const best = historyBefore(logs, idToHuman, today);
+  const { best, first } = historyBefore(logs, idToHuman, today);
   const crewFallback = new Map();
   for (const l of countedLogs(logs)) { const h = idToHuman.get(l.userId); if (h && logDay(l) === today) crewFallback.set(h, l.marketName || l.blitzName || ''); }
 
   const candidates = [];
   for (const [board, members] of groupBy(people, (p) => p.board)) {
-    const others = (p, src) => Math.max(0, ...members.filter((x) => x.key !== p.key).map((x) => src[x.key] || 0));
     for (const p of members) {
       const c = counts[p.key] || 0, was = prev[p.key] || 0;
       if (c <= was) continue;
       const mine = done[p.key] || (done[p.key] = []);
-      const hit = [];
       const once = (key) => (mine.includes(key) ? false : (mine.push(key), true));
-      if ([15, 20].filter((t) => was < t && t <= c).map((t) => once(`monster${t}`)).some(Boolean)) hit.push('monster');
-      if (was < 10 && c >= 10 && once('ten')) hit.push('ten');
+      // Each threshold once a day; several crossed in one check post the highest only (all are marked done).
+      const hit = [20, 15, 10].filter((t) => was < t && t <= c).map((t) => (once(`t${t}`) ? `t${t}` : null)).filter(Boolean);
       const b = best.get(p.key);
-      if (b && b.count >= 1 && was <= b.count && c > b.count && once('pb')) hit.push('pb');
-      if (c >= 3 && c > others(p, counts) && was <= others(p, prev) && others(p, prev) > 0 && once('took1')) hit.push('took1');
-      if (!b && was === 0 && once('first')) hit.push('first');
+      // A best only when Pulse saw the rep's whole time with us: first log on or before the OS start day plus 7.
+      const covered = p.since && first.has(p.key) && first.get(p.key) <= addDays(p.since, PB_COVER_DAYS);
+      if (b && covered && was <= b.count && c > b.count && once('pb')) hit.push('pb');
+      // CHERRYPOP: no Pulse sale before today AND the OS shows no earlier order, ever. Unknown OS = no post.
+      const osClear = p.repRows > 0 && p.osSaleKnown && (!p.osFirstSale || p.osFirstSale >= today);
+      if (!b && was === 0 && osClear && once('first')) hit.push('first');
       if (!hit.length) continue;
       const lead = ORDER.find((m) => hit.includes(m));
       const crew = p.crew || crewFallback.get(p.key) || '';
-      const lines = [winsLine[lead](tagOf(p), c, crew)];
-      if (hit.includes('pb')) lines.push(oldBestLine(b)); // the record line, once a day (the pb key is now done)
+      const lines = [winsLine[lead](tagOf(p), c, crew, b)];
+      if (lead !== 'pb' && hit.includes('pb')) lines.push(oldBest(b)); // threshold and best together: one post
       candidates.push({ board, lead, content: lines.join('\n'), userIds: p.discordId ? [p.discordId] : [] });
     }
   }
-  // Biggest first, so when one slot is left the bigger moment gets it. Monster day and Ten spot always post.
+  // Biggest first, so when one slot is left the bigger moment gets it. 10, 15 and 20 always post.
   candidates.sort((a, b) => ORDER.indexOf(a.lead) - ORDER.indexOf(b.lead));
   const postsToday = { ...(state.posts || {}) };
   const posts = [];
@@ -365,12 +375,14 @@ function winsPass({ state, today, people, logs }) {
 
 /** Made up samples of each moment, for the on demand preview only. */
 function winsSamples(tag) {
+  const best = { count: 9, day: '2026-11-14' };
   return [
-    `${winsLine.monster(tag, 15, 'Slidell')}`,
-    `${winsLine.ten(tag, 10, 'Slidell')}\n${oldBestLine({ count: 9, day: '2026-11-14' })}`,
-    `${winsLine.pb(tag, 7, 'Slidell')}\n${oldBestLine({ count: 6, day: '2026-11-14' })}`,
-    winsLine.took1(tag, 4),
     winsLine.first(tag, 1, 'Clayton'),
+    winsLine.t10(tag, 10, 'Slidell'),
+    `${winsLine.t10(tag, 10, 'Slidell')}\n${oldBest(best)}`,
+    winsLine.t15(tag, 15, 'Slidell'),
+    winsLine.t20(tag, 20, 'Slidell'),
+    winsLine.pb(tag, 7, 'Slidell', { count: 6, day: '2026-11-14' }),
   ];
 }
 

@@ -140,60 +140,95 @@ test('no dashes, middle dots, dollars, percents, Palmetto or owner in any templa
 });
 
 // ---------- #wins moments ----------
-const person = (key, board = 'group:x', crew = 'Slidell') => ({ key, name: key, ids: [key], discordId: key, crew, board });
+// An OS-checked rep: started Nov 14, no OS order before today, so Pulse history covers their whole time with us.
+const person = (key, board = 'group:x', crew = 'Slidell', os = {}) => ({ key, name: key, ids: [key], discordId: key, crew, board,
+  since: '2026-11-14', repRows: 1, osSaleKnown: true, osFirstSale: null, ...os });
 const logsFor = (userId, n, date) => Array.from({ length: n }, () => ({ userId, date }));
 const TODAY = '2026-12-09';
+const live = (counts) => ({ day: TODAY, counts, done: {}, posts: {} });
 
-test('wins: a first run or a new day seeds quietly, then a first sale ever posts First deal', () => {
+test('wins: a first run or a new day seeds quietly, then a first sale ever posts CHERRYPOP', () => {
   const people = [person('micah', 'group:x', 'Clayton')];
   let s = b.winsPass({ state: null, today: TODAY, people, logs: [] });
   assert.equal(s.posts.length, 0);
   s = b.winsPass({ state: s.state, today: TODAY, people, logs: logsFor('micah', 1, TODAY) });
-  assert.deepEqual(s.posts.map((p) => p.content), ['**First deal.** <@micah> just got a first sale in Clayton.']);
+  assert.deepEqual(s.posts.map((p) => p.content), ['🍒 CHERRYPOP 🍒\nFirst deal for <@micah> in Clayton.\nThe first one is the hardest. Welcome to the ramp.']);
   const again = b.winsPass({ state: s.state, today: TODAY, people, logs: logsFor('micah', 2, TODAY) });
   assert.equal(again.posts.length, 0, 'second sale is not a moment');
   const seeded = b.winsPass({ state: { day: '2026-12-08', counts: {} }, today: TODAY, people, logs: logsFor('micah', 3, TODAY) });
   assert.equal(seeded.posts.length, 0, 'new day seeds, never floods');
 });
 
-test('wins: Ten spot with a personal best carries the old best line; a personal best posts once a day', () => {
+test('wins: CHERRYPOP skips when the OS shows an earlier sale, the OS check failed, or there is no rep record', () => {
+  for (const os of [{ osFirstSale: '2026-10-02' }, { osSaleKnown: false }, { repRows: 0 }]) {
+    const s = b.winsPass({ state: live({ micah: 0 }), today: TODAY, people: [person('micah', 'group:x', 'Clayton', os)], logs: logsFor('micah', 1, TODAY) });
+    assert.equal(s.posts.length, 0, JSON.stringify(os));
+  }
+  const sameDay = b.winsPass({ state: live({ micah: 0 }), today: TODAY, people: [person('micah', 'group:x', 'Clayton', { osFirstSale: TODAY })], logs: logsFor('micah', 1, TODAY) });
+  assert.equal(sameDay.posts.length, 1, 'the OS already has today\'s sale: still the first');
+});
+
+test('wins: CHERRYPOP never posts when the OS roster has no firstSale field (an older OS)', () => {
+  const [p] = b.buildPeople([{ name: 'Micah Lane', human: 'micah lane', kind: 'rep', discordUserId: 'm', blitz: 'Clayton', board: 'group:x', since: '2026-11-01' }]);
+  assert.equal(p.osSaleKnown, false);
+  const [q] = b.buildPeople([{ name: 'Micah Lane', human: 'micah lane', kind: 'rep', discordUserId: 'm', blitz: 'Clayton', board: 'group:x', since: '2026-11-01', firstSale: null },
+    { name: 'Micah Lane', human: 'micah lane', kind: 'manager', discordUserId: 'm', blitz: null, board: 'group:x', since: '2026-10-20' }]);
+  assert.deepEqual([q.osSaleKnown, q.repRows, q.osFirstSale, q.since], [true, 1, null, '2026-10-20']);
+});
+
+test('wins: 10, 15 and 20 texts, highest only when several cross at once, each once a day', () => {
   const people = [person('jordan')];
-  const history = [...logsFor('jordan', 9, '2026-11-14'), ...logsFor('jordan', 9, '2026-11-20')];
-  let s = { state: { day: TODAY, counts: { jordan: 9 }, done: {}, posts: {} } };
-  s = b.winsPass({ state: s.state, today: TODAY, people, logs: [...history, ...logsFor('jordan', 10, TODAY)] });
-  assert.deepEqual(s.posts.map((p) => p.content), ['**Ten spot.** <@jordan> just hit 10 sales in Slidell.\n-# Old best was 9 on Nov 14.']);
+  const hist = logsFor('jordan', 30, '2026-11-02'); // best 30: no personal best in play
+  const at = (n) => [...hist, ...logsFor('jordan', n, TODAY)];
+  let s = b.winsPass({ state: live({ jordan: 9 }), today: TODAY, people, logs: at(10) });
+  assert.deepEqual(s.posts.map((p) => p.content), ['10 SPOT 🔥\n<@jordan> has 10 deals today in Slidell.']);
+  s = b.winsPass({ state: s.state, today: TODAY, people, logs: at(15) });
+  assert.deepEqual(s.posts.map((p) => p.content), ['15 today for <@jordan> in Slidell.\nThat\'s a monster day.']);
+  s = b.winsPass({ state: s.state, today: TODAY, people, logs: at(20) });
+  assert.deepEqual(s.posts.map((p) => p.content), ['20 today for <@jordan> in Slidell.\nOne for the record books.']);
+  const jump = b.winsPass({ state: live({ jordan: 8 }), today: TODAY, people, logs: at(21) });
+  assert.deepEqual(jump.posts.map((p) => p.content), ['21 today for <@jordan> in Slidell.\nOne for the record books.'], 'count is the board count');
+  const later = b.winsPass({ state: { ...jump.state, counts: { jordan: 9 } }, today: TODAY, people, logs: at(12) });
+  assert.equal(later.posts.length, 0, '10 and 15 were marked done with the 20');
+});
 
+test('wins: personal best text; with a threshold it rides under it in one post; once a day', () => {
   const t = person('tyler');
-  let s2 = { state: { day: TODAY, counts: { tyler: 6 }, done: {}, posts: {} } };
-  const hist2 = logsFor('tyler', 6, '2026-11-14');
-  s2 = b.winsPass({ state: s2.state, today: TODAY, people: [t], logs: [...hist2, ...logsFor('tyler', 7, TODAY)] });
-  assert.deepEqual(s2.posts.map((p) => p.content), ['**Personal best.** <@tyler> just hit 7 sales in Slidell.\n-# Old best was 6 on Nov 14.']);
-  s2 = b.winsPass({ state: s2.state, today: TODAY, people: [t], logs: [...hist2, ...logsFor('tyler', 8, TODAY)] });
-  assert.equal(s2.posts.length, 0, 'once per rep per day');
-  s2 = b.winsPass({ state: { ...s2.state, counts: { tyler: 9 } }, today: TODAY, people: [t], logs: [...hist2, ...logsFor('tyler', 10, TODAY)] });
-  assert.deepEqual(s2.posts.map((p) => p.content), ['**Ten spot.** <@tyler> just hit 10 sales in Slidell.'], 'no repeat of Old best was');
+  const hist = logsFor('tyler', 6, '2026-11-14');
+  let s = b.winsPass({ state: live({ tyler: 6 }), today: TODAY, people: [t], logs: [...hist, ...logsFor('tyler', 7, TODAY)] });
+  assert.deepEqual(s.posts.map((p) => p.content), ['New personal best for <@tyler>.\n7 deals today in Slidell. Old best was 6 on Nov 14.']);
+  s = b.winsPass({ state: s.state, today: TODAY, people: [t], logs: [...hist, ...logsFor('tyler', 8, TODAY)] });
+  assert.equal(s.posts.length, 0, 'once per rep per day');
+
+  const j = person('jordan');
+  const h2 = logsFor('jordan', 9, '2026-11-14');
+  const ten = b.winsPass({ state: live({ jordan: 9 }), today: TODAY, people: [j], logs: [...h2, ...logsFor('jordan', 10, TODAY)] });
+  assert.deepEqual(ten.posts.map((p) => p.content), ['10 SPOT 🔥\n<@jordan> has 10 deals today in Slidell.\nOld best was 9 on Nov 14.']);
 });
 
-test('wins: Took #1 only when passing the leader from 3 sales up, never for drawing level', () => {
-  const people = [person('kellen'), person('ray')];
-  const hist = [...logsFor('kellen', 9, '2026-11-01'), ...logsFor('ray', 9, '2026-11-01')];
-  const at = (k, rr) => [...hist, ...logsFor('kellen', k, TODAY), ...logsFor('ray', rr, TODAY)];
-  let s = { state: { day: TODAY, counts: { kellen: 2, ray: 3 }, done: {}, posts: {} } };
-  s = b.winsPass({ state: s.state, today: TODAY, people, logs: at(3, 3) });
-  assert.equal(s.posts.length, 0, 'drawing level does not post');
-  s = b.winsPass({ state: s.state, today: TODAY, people, logs: at(4, 3) });
-  assert.deepEqual(s.posts.map((p) => p.content), ['**Took #1.** <@kellen> leads the group today with 4 sales.']);
+test('wins: personal best skips when Pulse history starts more than 7 days after the OS start day, or there is no start day', () => {
+  const hist = logsFor('tyler', 6, '2026-11-14');
+  for (const os of [{ since: '2026-11-06' }, { since: null }]) {
+    const s = b.winsPass({ state: live({ tyler: 6 }), today: TODAY, people: [person('tyler', 'group:x', 'Slidell', os)], logs: [...hist, ...logsFor('tyler', 7, TODAY)] });
+    assert.equal(s.posts.length, 0, JSON.stringify(os));
+  }
+  const edge = b.winsPass({ state: live({ tyler: 6 }), today: TODAY, people: [person('tyler', 'group:x', 'Slidell', { since: '2026-11-07' })], logs: [...hist, ...logsFor('tyler', 7, TODAY)] });
+  assert.equal(edge.posts.length, 1, 'exactly 7 days still counts');
 });
 
-test('wins: at most 6 a day per group, but Monster day and Ten spot always post', () => {
+test('wins: at most 6 a day per group, but 10, 15 and 20 always post', () => {
   const people = Array.from({ length: 8 }, (_, i) => person(`p${i}`));
-  const s0 = { day: TODAY, counts: Object.fromEntries(people.map((p) => [p.key, 0])), done: {}, posts: {} };
+  const s0 = live(Object.fromEntries(people.map((p) => [p.key, 0])));
   const firsts = b.winsPass({ state: s0, today: TODAY, people, logs: people.flatMap((p) => logsFor(p.key, 1, TODAY)) });
   assert.equal(firsts.posts.length, 6, 'cap at 6');
   const st = { ...firsts.state, counts: { ...firsts.state.counts, p0: 9 } };
   const ten = b.winsPass({ state: st, today: TODAY, people, logs: [...people.flatMap((p) => logsFor(p.key, 1, TODAY)), ...logsFor('p0', 9, TODAY)] });
   assert.equal(ten.posts.length, 1);
-  assert.match(ten.posts[0].content, /^\*\*Ten spot\.\*\*/);
+  assert.match(ten.posts[0].content, /^10 SPOT/);
+});
+
+test('wins: no bold, no Took #1', () => {
+  for (const t of b.winsSamples('<@1>')) assert.doesNotMatch(t, /\*\*|Took #1/);
 });
 
 test('wins and boards count only deals on the board: proof still pending does not count', () => {

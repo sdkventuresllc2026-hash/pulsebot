@@ -4056,7 +4056,7 @@ async function postWelcomePreview(guild) {
 async function postWinsSamples(guild, userId) {
   let n = 0;
   for (const content of boards.winsSamples(`<@${userId}>`)) {
-    if ((await boards.sendBoardPost(guild, { label: '#wins moment sample, made up counts, draft wording', content, userIds: [userId] }, { pingIds: [userId] })).sent) n++;
+    if ((await boards.sendBoardPost(guild, { label: '#wins moment sample, made up counts', content, userIds: [userId] }, { pingIds: [userId] })).sent) n++;
   }
   return n;
 }
