@@ -244,7 +244,23 @@ async function fetchDoorsBetween(from, to, fetchImpl = fetch) {
   }
 }
 
+/** A board card PNG from the OS (Discord standard 4.5). Buffer, or null on any error, a refused card, or after 5 seconds. */
+async function fetchBoardCard(card, fetchImpl = fetch, timeoutMs = 5000) {
+  if (!isFiberSalesOsConfigured()) return null;
+  try {
+    const response = await fetchImpl(`${osBaseUrl()}/api/internal/discord/card`, {
+      method: 'POST', headers: { 'x-pulse-os-secret': osSecret(), 'content-type': 'application/json' },
+      body: JSON.stringify(card), signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!response.ok || !String(response.headers.get('content-type') || '').startsWith('image/png')) return null;
+    return Buffer.from(await response.arrayBuffer());
+  } catch {
+    return null;
+  }
+}
+
 module.exports = {
+  fetchBoardCard,
   fetchDoorsBetween,
   fetchHousingNudges,
   fetchBoardVersion,

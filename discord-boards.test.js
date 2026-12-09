@@ -219,3 +219,70 @@ test('time and weeks: Central crews read their own time, last week is Monday to 
   assert.deepEqual(b.lastWeek('2026-12-07'), { from: '2026-11-30', to: '2026-12-06' });
   assert.deepEqual(b.lastWeek('2026-12-09'), { from: '2026-11-30', to: '2026-12-06' });
 });
+
+// ---------- image cards (4.5), lock screen fallback layout, text fallback ----------
+const cardPeople = [
+  { name: 'Jordan Hale', discordId: '1', crew: 'Slidell', board: 'group:a', key: 'jh', doorsToday: 84, ids: ['u1'] },
+  { name: 'Trent Calloway', discordId: '2', crew: 'Slidell', board: 'group:a', key: 'tc', doorsToday: 77, ids: ['u2'] },
+  { name: 'Cole Danvers', discordId: '3', crew: 'Slidell', board: 'group:a', key: 'cd', doorsToday: 0, ids: ['u3'] },
+  { name: 'Nate Off', discordId: '4', crew: 'Slidell', board: 'group:a', key: 'no', doorsToday: null, ids: ['u4'] },
+];
+const cardAt = new Date('2026-12-09T01:31:00Z'); // 8:31 PM ET, Q4
+
+test('cards: each board carries the counts the OS card route draws', () => {
+  const [crew] = b.crewPosts(cardPeople, new Map([['u1', 2]]), cardAt, () => b.ET);
+  assert.deepEqual(crew.card, { kind: 'crew', crew: 'Slidell', day: 'Tue, Dec 8', q: { word: 'Q4', asOf: '8:31 PM', done: 3, live: 3 },
+    rows: [{ name: 'Jordan Hale', doors: 84, sales: 2 }, { name: 'Trent Calloway', doors: 77, sales: 0 }, { name: 'Cole Danvers', doors: 0, sales: 0 }] });
+  const [company] = b.companyPosts(cardPeople, new Map([['u1', 2]]), cardAt);
+  assert.equal(company.card.kind, 'company');
+  assert.deepEqual([company.card.groupTotal, company.card.groupSales, company.card.groupReps], [161, 2, 2]);
+  assert.deepEqual(company.card.rows[0], { name: 'Jordan Hale', doors: 84, sales: 2, crew: 'Slidell' });
+});
+
+test('cards: with a PNG the message is the tag line and small lines, card attached with the board as alt text', async () => {
+  const g = fakeGuild(['t']);
+  const [post] = b.crewPosts(cardPeople, new Map([['u1', 2]]), cardAt, () => b.ET);
+  const png = Buffer.from('png');
+  const out = await b.sendBoardCard(g, post, async () => png, { env: { BOARDS_TEST_CHANNEL_ID: 't' } });
+  assert.equal(out.sent, true);
+  assert.equal(g.sent[0].content, "Tonight's top 2: <@1> <@2>\n" + b.LINK);
+  assert.equal(g.sent[0].files[0].attachment, png);
+  assert.equal(g.sent[0].files[0].name, 'card.png');
+  assert.match(g.sent[0].files[0].description, /^Doors tonight, Slidell, Tue, Dec 8\. As of 8:31 PM, Q4\. 1 Jordan Hale, 84 doors, 2 sales\./);
+  assert.deepEqual(g.sent[0].allowedMentions, { parse: [], users: [] });
+});
+
+test('cards: fetch fails, times out or is refused, the text board posts instead', async () => {
+  const [post] = b.crewPosts(cardPeople, new Map(), cardAt, () => b.ET);
+  for (const fetchCard of [async () => null, async () => { throw new Error('timeout'); }]) {
+    const g = fakeGuild(['t']);
+    await b.sendBoardCard(g, post, fetchCard, { env: { BOARDS_TEST_CHANNEL_ID: 't' } });
+    assert.equal(g.sent.length, 1);
+    assert.equal(g.sent[0].content, post.content);
+    assert.equal(g.sent[0].files, undefined);
+  }
+});
+
+test('cards: guard still holds, unset means no card is even fetched into a channel', async () => {
+  const g = fakeGuild(['t']);
+  const [post] = b.crewPosts(cardPeople, new Map(), cardAt, () => b.ET);
+  const out = await b.sendBoardCard(g, post, async () => Buffer.from('png'), { env: {} });
+  assert.deepEqual(out, { sent: false, reason: 'off' });
+  assert.equal(g.fetched.length + g.sent.length, 0);
+});
+
+test('cards: OS client returns null on a refused card, a bad status or a timeout, the PNG otherwise', async () => {
+  const { fetchBoardCard } = require('./fiberSalesOsClient');
+  const keep = { u: process.env.FIBERSALES_OS_URL, s: process.env.PULSE_OS_SECRET };
+  process.env.FIBERSALES_OS_URL = 'https://os.test'; process.env.PULSE_OS_SECRET = 's';
+  try {
+    const res = (status, type) => async () => new Response(status === 200 ? 'png' : '{}', { status, headers: { 'content-type': type } });
+    assert.equal(await fetchBoardCard({ kind: 'welcome' }, res(422, 'application/json')), null);
+    assert.equal(await fetchBoardCard({ kind: 'welcome' }, res(500, 'application/json')), null);
+    const slow = (_u, o) => new Promise((_, rej) => o.signal.addEventListener('abort', () => rej(o.signal.reason)));
+    assert.equal(await fetchBoardCard({ kind: 'welcome' }, slow, 20), null);
+    assert.equal(String(await fetchBoardCard({ kind: 'welcome' }, res(200, 'image/png'))), 'png');
+  } finally {
+    for (const [k, v] of [['FIBERSALES_OS_URL', keep.u], ['PULSE_OS_SECRET', keep.s]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  }
+});

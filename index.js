@@ -173,7 +173,7 @@ async function scopeLogsForViewer(logs, userId, member) {
   const scope = await boardScope.viewerScope(userId, isOwnerViewer(userId, member));
   return scope ? logs.filter(scope) : logs;
 }
-const { fetchAccessRoster, postOrderDetails, fetchBoardVersion, clearAccessRosterCache } = require('./fiberSalesOsClient');
+const { fetchAccessRoster, postOrderDetails, fetchBoardVersion, clearAccessRosterCache, fetchBoardCard } = require('./fiberSalesOsClient');
 
 /** Discord follows the blitz board (owner 2026-10-15): put linked people into their blitz chat. */
 async function seatFromBlitzBoard(guild) {
@@ -4011,7 +4011,7 @@ async function postCrewBoards(guild, snap, { only = '', pingIds = [] } = {}) {
   let n = 0;
   for (const post of boards.crewPosts(snap.people, boardsTodaySales(snap), snap.at, boardsCrewTz)) {
     if (only && post.crew.toLowerCase() !== only.toLowerCase()) continue;
-    if ((await boards.sendBoardPost(guild, { label: `crew board for ${post.crew} (would go in that crew chat)`, ...post }, { pingIds })).sent) n++;
+    if ((await boards.sendBoardCard(guild, { label: `crew board for ${post.crew} (would go in that crew chat)`, ...post }, fetchBoardCard, { pingIds })).sent) n++;
   }
   return n;
 }
@@ -4020,7 +4020,7 @@ async function postCompanyBoards(guild, snap, { pingIds = [] } = {}) {
   let n = 0;
   for (const post of boards.companyPosts(snap.people, boardsTodaySales(snap), snap.at)) {
     const label = `company board for ${boards.groupLabel(post.board, snap.roster.active)} (would go in that group's #leaderboard)`;
-    if ((await boards.sendBoardPost(guild, { label, ...post }, { pingIds })).sent) n++;
+    if ((await boards.sendBoardCard(guild, { label, ...post }, fetchBoardCard, { pingIds })).sent) n++;
   }
   return n;
 }
@@ -4035,7 +4035,7 @@ async function postMondayBoards(guild, snap, { pingIds = [] } = {}) {
   let n = 0;
   for (const post of boards.mondayPosts(snap.people, doors.doors, boards.salesByUser(snap.logs, week.from, week.to), week)) {
     const label = `Monday most effective for ${boards.groupLabel(post.board, snap.roster.active)} (would go in that group's #leaderboard)`;
-    if ((await boards.sendBoardPost(guild, { label, ...post }, { pingIds })).sent) n++;
+    if ((await boards.sendBoardCard(guild, { label, ...post }, fetchBoardCard, { pingIds })).sent) n++;
   }
   return n;
 }
@@ -4045,7 +4045,11 @@ function welcomeButtonRow() {
 }
 
 async function postWelcomePreview(guild) {
-  const out = await boards.sendBoardPost(guild, { label: 'welcome (would be pinned in #welcome)', content: boards.WELCOME_TEXT, components: [welcomeButtonRow()] });
+  const out = await boards.sendBoardCard(guild, {
+    label: 'welcome (would be pinned in #welcome)', content: boards.WELCOME_TEXT, components: [welcomeButtonRow()],
+    card: { kind: 'welcome' }, cardContent: boards.WELCOME_TEXT.split('\n').at(-1),
+    alt: 'Welcome to FiberSales. One step: Set my name. Your team chat opens right after.',
+  }, fetchBoardCard);
   return out.sent ? 1 : 0;
 }
 

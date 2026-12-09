@@ -25,13 +25,13 @@ function boardsTestChannelId(env = process.env) {
 
 /** Every new board, welcome and #wins post goes through here. Test channel only; unset = nothing posts.
  *  `pingIds`: the only people a post may notify (the staff member who fired it by hand). Scheduled test posts ping nobody. */
-async function sendBoardPost(guild, { label = '', content, userIds = [], components } = {}, { pingIds = [], env = process.env } = {}) {
+async function sendBoardPost(guild, { label = '', content, userIds = [], components, files } = {}, { pingIds = [], env = process.env } = {}) {
   const id = boardsTestChannelId(env);
   if (!id || !content) return { sent: false, reason: id ? 'empty' : 'off' };
   const ch = guild.channels.cache.get(id) || (await guild.channels.fetch(id).catch(() => null));
   if (!ch || !ch.isTextBased?.()) return { sent: false, reason: 'no test channel in this server' };
   if (label) await ch.send({ content: `-# Test: ${label}`, allowedMentions: { parse: [] } });
-  await ch.send({ content, ...(components ? { components } : {}), allowedMentions: { parse: [], users: userIds.filter((u) => pingIds.includes(u)) } });
+  await ch.send({ content, ...(components ? { components } : {}), ...(files ? { files } : {}), allowedMentions: { parse: [], users: userIds.filter((u) => pingIds.includes(u)) } });
   return { sent: true };
 }
 
@@ -197,6 +197,32 @@ const WELCOME_TEXT = [
   'When it asks, type your full name the way it shows on fibersales.co.',
 ].join('\n');
 
+// ---------- the image card (4.5): counts go to the OS card route, the PNG comes back ----------
+const cardRow = (r, crew = false) => ({ name: r.name, doors: r.doors, sales: r.sales, ...(crew ? { crew: r.crew } : {}) });
+/** Everyone with doors or a sale, plus the group footer counts the card prints. */
+function groupCard(rows, crew = false) {
+  const worked = rows.filter((r) => r.doors > 0 || r.sales > 0);
+  return { rows: worked.map((r) => cardRow(r, crew)), groupTotal: sum(worked, 'doors'), groupSales: sum(worked, 'sales'), groupReps: worked.length };
+}
+/** The board in words for the picture's alt text: every line but the tag line and the small lines. */
+const altText = (content) => content.split('\n').slice(1).filter((l) => !l.startsWith('-#'))
+  .map((l) => l.replace(/\*\*/g, '').trim()).map((l) => (/[.!?]$/.test(l) ? l : `${l}.`)).join(' ').slice(0, 1000);
+/**
+ * Lock screen fallback layout (3, shared rules): a classic message, tag line and small lines in content, card attached.
+ * No PNG (fetch failed, timed out, or the card was refused): the post goes out as the text board, unchanged.
+ */
+function withCard(post, png) {
+  if (!png) return post;
+  const lines = post.content.split('\n');
+  const content = post.cardContent ?? [lines[0], ...lines.slice(1).filter((l) => l.startsWith('-#'))].join('\n');
+  return { ...post, content, files: [{ attachment: png, name: 'card.png', description: post.alt ?? altText(post.content) }] };
+}
+/** Fetch the card, then send through the one test channel guard. fetchCard(card) → Buffer or null, never throws. */
+async function sendBoardCard(guild, post, fetchCard, opts) {
+  const png = post.card ? await fetchCard(post.card).catch(() => null) : null;
+  return sendBoardPost(guild, withCard(post, png), opts);
+}
+
 // ---------- building every board for one snapshot ----------
 /** One snapshot a night: crew boards. tzOf(crew) → the crew's time zone. */
 function crewPosts(people, sales, at, tzOf) {
@@ -206,8 +232,12 @@ function crewPosts(people, sales, at, tzOf) {
   for (const [crew, members] of byCrew) {
     const tz = tzOf(crew);
     const rows = members.map((p) => ({ name: p.name, discordId: p.discordId, doors: p.doorsToday ?? 0, sales: salesOf(p, sales), inCanvass: p.doorsToday != null }));
-    const text = crewBoardText({ crew, day: dayLabel(at, tz), asOf: timeLabel(at, tz), quarter: quarterWord(hourIn(at, tz)), rows });
-    if (text) out.push({ crew, ...text });
+    const day = dayLabel(at, tz), asOf = timeLabel(at, tz), quarter = quarterWord(hourIn(at, tz));
+    const text = crewBoardText({ crew, day, asOf, quarter, rows });
+    const n = Number(quarter.slice(1)); // Q1 to Q4: earlier quarters dim, this one bright; Final: the word alone
+    const q = quarter === 'Final' ? { word: quarter, asOf } : { word: quarter, asOf, done: n - 1, live: n - 1 };
+    const card = { kind: 'crew', crew, day, q, rows: rows.filter((r) => r.inCanvass || r.doors > 0 || r.sales > 0).map((r) => cardRow(r)) };
+    if (text) out.push({ crew, ...text, card });
   }
   return out.sort((a, b) => a.crew.localeCompare(b.crew));
 }
@@ -216,8 +246,9 @@ function companyPosts(people, sales, at) {
   const out = [];
   for (const [board, members] of groupBy(people, (p) => p.board)) {
     const rows = members.map((p) => ({ name: p.name, discordId: p.discordId, crew: p.crew || '', doors: p.doorsToday ?? 0, sales: salesOf(p, sales) }));
-    const text = companyBoardText({ day: dayLabel(at), asOf: `${timeLabel(at)} ET`, rows });
-    if (text) out.push({ board, ...text });
+    const day = dayLabel(at), asOf = `${timeLabel(at)} ET`;
+    const text = companyBoardText({ day, asOf, rows });
+    if (text) out.push({ board, ...text, card: { kind: 'company', day, asOf, ...groupCard(rows, true) } });
   }
   return out;
 }
@@ -229,7 +260,7 @@ function mondayPosts(people, weekDoors, weekSales, { from, to }) {
   for (const [board, members] of groupBy(people, (p) => p.board)) {
     const rows = members.map((p) => ({ name: p.name, discordId: p.discordId, doors: weekDoors[p.key] || 0, sales: salesOf(p, weekSales) }));
     const text = mondayText({ range, rows });
-    if (text) out.push({ board, ...text });
+    if (text) out.push({ board, ...text, card: { kind: 'monday', range, ...groupCard(rows) } });
   }
   return out;
 }
@@ -355,7 +386,7 @@ function saveState(s) {
 
 module.exports = {
   ET, LINK, WELCOME_TEXT,
-  boardsTestChannelId, sendBoardPost,
+  boardsTestChannelId, sendBoardPost, sendBoardCard, withCard, altText,
   dayKey, hourIn, lastWeek, tzForState, quarterWord,
   buildPeople, salesByUser, countedLogs,
   crewBoardText, companyBoardText, mondayText, effective,
