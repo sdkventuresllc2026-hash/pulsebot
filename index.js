@@ -1315,6 +1315,7 @@ function selectPrimaryDealLine({ ctx, dataBefore, dataAfter, now, tz }) {
         values: {
           rep: displayName,
           otherRep: movement.passedRepName || '',
+          newRank: movement.movedUpTo || '',
           count: ctx.dealsTodayAfter,
           team: ctx.blitzName,
         },
@@ -1517,7 +1518,7 @@ async function buildPhase4Messages({
         messages.add(pickEventLine(game, 'entered_top3', { rep: displayName }) || '');
       } else if (movement.passedRepName && !skipEvent('passed_rep')) {
         messages.add(
-          pickEventLine(game, 'passed_rep', { rep: displayName, otherRep: movement.passedRepName }) || '',
+          pickEventLine(game, 'passed_rep', { rep: displayName, newRank: movement.movedUpTo }) || '',
         );
       } else if (movement.oneAwayFromFirst && !skipEvent('one_away_first')) {
         messages.add(pickEventLine(game, 'one_away_first', { rep: displayName }) || '');

@@ -55,6 +55,21 @@ test('derive leaderboard movement detects first/top3/pass/one-away', () => {
   assert.equal(movement.enteredTop3, true);
 });
 
+test('moving up names the new rank, never the rep who dropped', () => {
+  const beforeRows = [
+    { userId: 'a', displayName: 'A', total: 5 },
+    { userId: 'b', displayName: 'B', total: 3 },
+    { userId: 'u', displayName: 'U', total: 2 },
+  ];
+  const afterRows = [
+    { userId: 'a', displayName: 'A', total: 5 },
+    { userId: 'u', displayName: 'U', total: 4 },
+    { userId: 'b', displayName: 'B', total: 3 },
+  ];
+  const movement = deriveLeaderboardMovement({ beforeRows, afterRows, userId: 'u' });
+  assert.equal(movement.movedUpTo, 2);
+});
+
 test('leaderboard context generates clean race lines', () => {
   const rows = [
     { userId: 'a', displayName: 'Alpha', total: 10 },

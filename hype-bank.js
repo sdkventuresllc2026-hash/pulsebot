@@ -36,7 +36,7 @@ const HYPE_LINES = Object.freeze([
   // Leaderboard moves
   L('tf_1', 'Took First', 'high', ['took_first'], 0, '**Took #1.**'),
   L('t3_1', 'Top 3', 'medium', ['entered_top3'], 0, '**Top 3.**'),
-  L('pr_1', 'Passed', 'medium', ['passed_rep'], 0, '**Passed {otherRep}.**'),
+  L('pr_1', 'Moved Up', 'medium', ['passed_rep'], 0, '**Moved up to #{newRank}.**'),
   L('o1_1', 'One Away', 'medium', ['one_away_first'], 0, '**One back from #1.**'),
   L('cr_1', 'Close Race', 'medium', ['close_race'], 0, '**Tied for #1.**'),
 

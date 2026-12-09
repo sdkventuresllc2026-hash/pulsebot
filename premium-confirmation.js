@@ -165,8 +165,8 @@ const ROUTINE_EVENTS = new Set(['fallback', 'momentum', 'q1', 'q2', 'q3', 'q4', 
 function buildDealHypeLine({ picked, displayName, movement }) {
   if (!picked || ROUTINE_EVENTS.has(picked.event)) return null;
 
-  if (picked.event === 'passed_rep' && movement?.passedRepName) {
-    return `**Passed ${movement.passedRepName}.**`;
+  if (picked.event === 'passed_rep' && movement?.movedUpTo) {
+    return `**Moved up to #${movement.movedUpTo}.**`;
   }
 
   const text = picked.text || '';

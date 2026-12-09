@@ -30,7 +30,7 @@ test('hype bank has breadth across milestone tags', () => {
 test('deal log lines never use {rep}', () => {
   for (const line of HYPE_LINES) {
     if (line.tags.includes('passed_rep')) {
-      assert.ok(line.text.includes('{otherRep}'), `${line.id} passed_rep needs otherRep`);
+      assert.ok(line.text.includes('{newRank}') && !line.text.includes('{otherRep}'), `${line.id} passed_rep names the rank, never the passed rep`);
       continue;
     }
     if (line.tags.some((t) => ['weekly_milestone', 'alltime_milestone', 'team_milestone', 'team_milestone_high'].includes(t))) {

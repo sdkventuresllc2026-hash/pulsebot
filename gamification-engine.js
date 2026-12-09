@@ -53,6 +53,7 @@ function deriveLeaderboardMovement({ beforeRows, afterRows, userId }) {
       tookFirst: false,
       enteredTop3: false,
       passedRepName: null,
+      movedUpTo: null,
       oneAwayFromFirst: false,
     };
   }
@@ -70,7 +71,10 @@ function deriveLeaderboardMovement({ beforeRows, afterRows, userId }) {
   const topTotal = afterRanked[0]?.total || 0;
   const oneAwayFromFirst = afterUser.rank > 1 && topTotal > 0 && afterUser.total === topTotal - 1;
 
-  return { tookFirst, enteredTop3, passedRepName, oneAwayFromFirst };
+  // Danny 2026-12-09: praise in public, so the line names the new rank, never the rep who dropped.
+  const movedUpTo = passedRepName ? afterUser.rank : null;
+
+  return { tookFirst, enteredTop3, passedRepName, movedUpTo, oneAwayFromFirst };
 }
 
 function buildLeaderboardContext(rows) {
