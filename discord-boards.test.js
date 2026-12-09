@@ -176,55 +176,57 @@ test('wins: CHERRYPOP never posts when the OS roster has no firstSale field (an 
   assert.deepEqual([q.osSaleKnown, q.repRows, q.osFirstSale, q.since], [true, 1, null, '2026-10-20']);
 });
 
-test('wins: 10, 15 and 20 texts, highest only when several cross at once, each once a day', () => {
+test('wins: 5, 7 and 10 SPOT texts, highest only when several cross at once, each once a day', () => {
   const people = [person('jordan')];
   const hist = logsFor('jordan', 30, '2026-11-02'); // best 30: no personal best in play
   const at = (n) => [...hist, ...logsFor('jordan', n, TODAY)];
-  let s = b.winsPass({ state: live({ jordan: 9 }), today: TODAY, people, logs: at(10) });
+  let s = b.winsPass({ state: live({ jordan: 4 }), today: TODAY, people, logs: at(5) });
+  assert.deepEqual(s.posts.map((p) => p.content), ['5 SPOT 🔥 <@jordan> has 5 today in Slidell']);
+  s = b.winsPass({ state: s.state, today: TODAY, people, logs: at(7) });
+  assert.deepEqual(s.posts.map((p) => p.content), ['7 SPOT 🔥 <@jordan> has 7 today in Slidell']);
+  s = b.winsPass({ state: s.state, today: TODAY, people, logs: at(10) });
   assert.deepEqual(s.posts.map((p) => p.content), ['10 SPOT 🔥 <@jordan> has 10 today in Slidell']);
   s = b.winsPass({ state: s.state, today: TODAY, people, logs: at(15) });
-  assert.deepEqual(s.posts.map((p) => p.content), ['15 today for <@jordan> in Slidell 🔥']);
-  s = b.winsPass({ state: s.state, today: TODAY, people, logs: at(20) });
-  assert.deepEqual(s.posts.map((p) => p.content), ['20 today for <@jordan> in Slidell. Unreal']);
-  const jump = b.winsPass({ state: live({ jordan: 8 }), today: TODAY, people, logs: at(21) });
-  assert.deepEqual(jump.posts.map((p) => p.content), ['21 today for <@jordan> in Slidell. Unreal'], 'count is the board count');
-  const later = b.winsPass({ state: { ...jump.state, counts: { jordan: 9 } }, today: TODAY, people, logs: at(12) });
-  assert.equal(later.posts.length, 0, '10 and 15 were marked done with the 20');
+  assert.equal(s.posts.length, 0, 'no 15 or 20');
+  const jump = b.winsPass({ state: live({ jordan: 3 }), today: TODAY, people, logs: at(11) });
+  assert.deepEqual(jump.posts.map((p) => p.content), ['10 SPOT 🔥 <@jordan> has 11 today in Slidell'], 'highest only, count is the board count');
+  const later = b.winsPass({ state: { ...jump.state, counts: { jordan: 4 } }, today: TODAY, people, logs: at(8) });
+  assert.equal(later.posts.length, 0, '5 and 7 were marked done with the 10');
 });
 
-test('wins: personal best text; with a threshold it rides under it in one post; once a day', () => {
+test('wins: personal best text; with a SPOT it rides under it in one post; once a day', () => {
   const t = person('tyler');
-  const hist = logsFor('tyler', 6, '2026-11-14');
-  let s = b.winsPass({ state: live({ tyler: 6 }), today: TODAY, people: [t], logs: [...hist, ...logsFor('tyler', 7, TODAY)] });
-  assert.deepEqual(s.posts.map((p) => p.content), ['New PB for <@tyler>, 7 today in Slidell (old best 6 on Nov 14)']);
-  s = b.winsPass({ state: s.state, today: TODAY, people: [t], logs: [...hist, ...logsFor('tyler', 8, TODAY)] });
-  assert.equal(s.posts.length, 0, 'once per rep per day');
+  const hist = logsFor('tyler', 3, '2026-11-14');
+  let s = b.winsPass({ state: live({ tyler: 3 }), today: TODAY, people: [t], logs: [...hist, ...logsFor('tyler', 4, TODAY)] });
+  assert.deepEqual(s.posts.map((p) => p.content), ['New PB for <@tyler>, 4 today in Slidell (old best 3 on Nov 14)']);
+  s = b.winsPass({ state: { ...s.state, counts: { tyler: 4 } }, today: TODAY, people: [t], logs: [...hist, ...logsFor('tyler', 4, TODAY), { userId: 'tyler', date: TODAY }] });
+  assert.deepEqual(s.posts.map((p) => p.content), ['5 SPOT 🔥 <@tyler> has 5 today in Slidell'], 'the best posts once a day, the SPOT still posts');
 
   const j = person('jordan');
-  const h2 = logsFor('jordan', 9, '2026-11-14');
-  const ten = b.winsPass({ state: live({ jordan: 9 }), today: TODAY, people: [j], logs: [...h2, ...logsFor('jordan', 10, TODAY)] });
-  assert.deepEqual(ten.posts.map((p) => p.content), ['10 SPOT 🔥 <@jordan> has 10 today in Slidell\nNew PB (old best 9 on Nov 14)']);
+  const h2 = logsFor('jordan', 6, '2026-11-14');
+  const seven = b.winsPass({ state: live({ jordan: 6 }), today: TODAY, people: [j], logs: [...h2, ...logsFor('jordan', 7, TODAY)] });
+  assert.deepEqual(seven.posts.map((p) => p.content), ['7 SPOT 🔥 <@jordan> has 7 today in Slidell\nNew PB (old best 6 on Nov 14)']);
 });
 
 test('wins: personal best skips when Pulse history starts more than 7 days after the OS start day, or there is no start day', () => {
-  const hist = logsFor('tyler', 6, '2026-11-14');
+  const hist = logsFor('tyler', 3, '2026-11-14');
   for (const os of [{ since: '2026-11-06' }, { since: null }]) {
-    const s = b.winsPass({ state: live({ tyler: 6 }), today: TODAY, people: [person('tyler', 'group:x', 'Slidell', os)], logs: [...hist, ...logsFor('tyler', 7, TODAY)] });
+    const s = b.winsPass({ state: live({ tyler: 3 }), today: TODAY, people: [person('tyler', 'group:x', 'Slidell', os)], logs: [...hist, ...logsFor('tyler', 4, TODAY)] });
     assert.equal(s.posts.length, 0, JSON.stringify(os));
   }
-  const edge = b.winsPass({ state: live({ tyler: 6 }), today: TODAY, people: [person('tyler', 'group:x', 'Slidell', { since: '2026-11-07' })], logs: [...hist, ...logsFor('tyler', 7, TODAY)] });
+  const edge = b.winsPass({ state: live({ tyler: 3 }), today: TODAY, people: [person('tyler', 'group:x', 'Slidell', { since: '2026-11-07' })], logs: [...hist, ...logsFor('tyler', 4, TODAY)] });
   assert.equal(edge.posts.length, 1, 'exactly 7 days still counts');
 });
 
-test('wins: at most 6 a day per group, but 10, 15 and 20 always post', () => {
+test('wins: at most 6 a day per group, but 5, 7 and 10 SPOT always post', () => {
   const people = Array.from({ length: 8 }, (_, i) => person(`p${i}`));
   const s0 = live(Object.fromEntries(people.map((p) => [p.key, 0])));
   const firsts = b.winsPass({ state: s0, today: TODAY, people, logs: people.flatMap((p) => logsFor(p.key, 1, TODAY)) });
   assert.equal(firsts.posts.length, 6, 'cap at 6');
-  const st = { ...firsts.state, counts: { ...firsts.state.counts, p0: 9 } };
-  const ten = b.winsPass({ state: st, today: TODAY, people, logs: [...people.flatMap((p) => logsFor(p.key, 1, TODAY)), ...logsFor('p0', 9, TODAY)] });
-  assert.equal(ten.posts.length, 1);
-  assert.match(ten.posts[0].content, /^10 SPOT/);
+  const st = { ...firsts.state, counts: { ...firsts.state.counts, p0: 4 } };
+  const five = b.winsPass({ state: st, today: TODAY, people, logs: [...people.flatMap((p) => logsFor(p.key, 1, TODAY)), ...logsFor('p0', 4, TODAY)] });
+  assert.equal(five.posts.length, 1);
+  assert.match(five.posts[0].content, /^5 SPOT/);
 });
 
 test('wins: no bold, no Took #1', () => {

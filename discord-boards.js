@@ -301,14 +301,13 @@ function groupLabel(board, active) {
 }
 
 // ---------- #wins moments (3.4, Danny's texts 2026-12-09) ----------
-const ORDER = ['t20', 't15', 't10', 'pb', 'first'];
-const ALWAYS_POST = new Set(['t20', 't15', 't10']); // past the daily cap too
+const SPOTS = [10, 7, 5]; // Danny 2026-12-09: 5, 7 and 10 SPOT, highest first
+const ORDER = [...SPOTS.map((t) => `t${t}`), 'pb', 'first'];
+const ALWAYS_POST = new Set(SPOTS.map((t) => `t${t}`)); // past the daily cap too
 const PB_COVER_DAYS = 7; // Pulse history must start within a week of the OS start day for a best to be trusted
 const inCrew = (crew) => (crew ? ` in ${crew}` : '');
 const winsLine = {
-  t20: (tag, n, crew) => `${n} today for ${tag}${inCrew(crew)}. Unreal`,
-  t15: (tag, n, crew) => `${n} today for ${tag}${inCrew(crew)} 🔥`,
-  t10: (tag, n, crew) => `10 SPOT 🔥 ${tag} has ${n} today${inCrew(crew)}`,
+  ...Object.fromEntries(SPOTS.map((t) => [`t${t}`, (tag, n, crew) => `${t} SPOT 🔥 ${tag} has ${n} today${inCrew(crew)}`])),
   pb: (tag, n, crew, best) => `New PB for ${tag}, ${n} today${inCrew(crew)} (${oldBest(best)})`,
   first: (tag, _n, crew) => `🍒 CHERRYPOP 🍒\n${tag} is on the board${inCrew(crew)}. Welcome to the ramp`,
 };
@@ -360,7 +359,7 @@ function winsPass({ state, today, people, logs }) {
       const mine = done[p.key] || (done[p.key] = []);
       const once = (key) => (mine.includes(key) ? false : (mine.push(key), true));
       // Each threshold once a day; several crossed in one check post the highest only (all are marked done).
-      const hit = [20, 15, 10].filter((t) => was < t && t <= c).map((t) => (once(`t${t}`) ? `t${t}` : null)).filter(Boolean);
+      const hit = SPOTS.filter((t) => was < t && t <= c).map((t) => (once(`t${t}`) ? `t${t}` : null)).filter(Boolean);
       const b = best.get(p.key);
       // A best only when Pulse saw the rep's whole time with us: first log on or before the OS start day plus 7.
       const covered = p.since && first.has(p.key) && first.get(p.key) <= addDays(p.since, PB_COVER_DAYS);
@@ -376,7 +375,7 @@ function winsPass({ state, today, people, logs }) {
       candidates.push({ board, lead, content: lines.join('\n'), userIds: p.discordId ? [p.discordId] : [] });
     }
   }
-  // Biggest first, so when one slot is left the bigger moment gets it. 10, 15 and 20 always post.
+  // Biggest first, so when one slot is left the bigger moment gets it. 5, 7 and 10 SPOT always post.
   candidates.sort((a, b) => ORDER.indexOf(a.lead) - ORDER.indexOf(b.lead));
   const postsToday = { ...(state.posts || {}) };
   const posts = [];
@@ -391,13 +390,12 @@ function winsPass({ state, today, people, logs }) {
 
 /** Made up samples of each moment, for the on demand preview only. */
 function winsSamples(tag) {
-  const best = { count: 9, day: '2026-11-14' };
   return [
     winsLine.first(tag, 1, 'Clayton'),
+    winsLine.t5(tag, 5, 'Slidell'),
+    winsLine.t7(tag, 7, 'Slidell'),
+    `${winsLine.t7(tag, 7, 'Slidell')}\n${pbAddOn({ count: 6, day: '2026-11-14' })}`,
     winsLine.t10(tag, 10, 'Slidell'),
-    `${winsLine.t10(tag, 10, 'Slidell')}\n${pbAddOn(best)}`,
-    winsLine.t15(tag, 15, 'Slidell'),
-    winsLine.t20(tag, 20, 'Slidell'),
     winsLine.pb(tag, 7, 'Slidell', { count: 6, day: '2026-11-14' }),
   ];
 }
