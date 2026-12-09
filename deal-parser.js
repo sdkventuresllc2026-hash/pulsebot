@@ -117,7 +117,7 @@ function parseDealMessage(raw) {
   }
 
   const chunks = normalized
-    .split(/\s*,\s*|\s+\band\b\s+/i)
+    .split(/\s*[,+&]\s*|\s+\band\b\s+/i) // "1g and 500", "2g + 500", "1g & 500": separate deals, each still strict
     .map((c) => c.trim())
     .filter(Boolean);
 
@@ -151,6 +151,27 @@ function detectTextLogIntent(raw) {
 }
 
 /**
+ * Missed deal (Danny 2026-12-09): a message the parser could not read that still looks like a deal attempt, so Pulse
+ * says "Didn't catch that". An image, or a speed-like token ("gig", "1 g", a 3 to 4 digit number). Long sentences are
+ * chat, never an attempt.
+ */
+const MISSED_MAX_WORDS = 6;
+function looksLikeDealAttempt(raw, hasImage) {
+  const t = String(raw || '').trim();
+  if (!t || t.split(/\s+/).length > MISSED_MAX_WORDS) return false;
+  return Boolean(hasImage) || /\bgig+s?\b|\d\s*gig|\b\d+\s*g\b|\b\d{3,4}\b/i.test(t);
+}
+const MISSED_REPLY = "Didn't catch that. Post the speed like 1g with the screenshot.";
+const MISSED_COOLDOWN_MS = 10 * 60 * 1000;
+/** At most one missed deal reply per person per 10 minutes. Marks the reply when it is due. */
+function missedReplyDue(lastByUser, userId, now = Date.now()) {
+  const last = lastByUser.get(userId);
+  if (last != null && now - last < MISSED_COOLDOWN_MS) return false;
+  lastByUser.set(userId, now);
+  return true;
+}
+
+/**
  * Quick channel log: any valid speed shorthand line (e.g. 1g, 2x 1g, 1g 2g 500).
  */
 function isQuickNaturalLog(parsed) {
@@ -158,6 +179,9 @@ function isQuickNaturalLog(parsed) {
 }
 
 module.exports = {
+  looksLikeDealAttempt,
+  missedReplyDue,
+  MISSED_REPLY,
   parseDealMessage,
   detectTextLogIntent,
   isQuickNaturalLog,

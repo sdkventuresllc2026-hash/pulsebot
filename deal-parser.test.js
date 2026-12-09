@@ -106,3 +106,36 @@ test('uncertain stays strict', () => {
   assert.equal(parseDealMessage('gig').ok, false);
   assert.equal(parseDealMessage('2x500').ok, false);
 });
+
+// ---------- missed deal reply and mixed speeds (Danny 2026-12-09) ----------
+const { looksLikeDealAttempt, missedReplyDue, MISSED_REPLY } = require('./deal-parser');
+test('missed deal: "1 gigg" with a screenshot gets the reply; chat never does', () => {
+  assert.equal(parseDealMessage('1 gigg').ok, false);
+  assert.equal(looksLikeDealAttempt('1 gigg', true), true);
+  assert.equal(looksLikeDealAttempt('1 gigg', false), true, 'gig alone is speed-like');
+  assert.equal(looksLikeDealAttempt('1gigg', false), true);
+  assert.equal(looksLikeDealAttempt('that was gigantic', false), false);
+  for (const chat of ['Re do it', 'atta kid', 'cc otw', 'who else is hungry']) assert.equal(looksLikeDealAttempt(chat, false), false, chat);
+  assert.equal(looksLikeDealAttempt('i knocked 120 doors on maple street before lunch today', false), false, 'a long sentence is chat');
+  assert.equal(MISSED_REPLY, "Didn't catch that. Post the speed like 1g with the screenshot.");
+});
+
+test('missed deal: "2g" with a screenshot logs normally, so no reply path', () => {
+  assert.deepEqual(parseDealMessage('2g'), { ok: true, speeds: ['2gig'] });
+});
+
+test('missed deal: one reply per person per 10 minutes', () => {
+  const seen = new Map();
+  assert.equal(missedReplyDue(seen, 'a', 0), true);
+  assert.equal(missedReplyDue(seen, 'a', 9 * 60_000), false);
+  assert.equal(missedReplyDue(seen, 'b', 9 * 60_000), true, 'per person');
+  assert.equal(missedReplyDue(seen, 'a', 10 * 60_000), true);
+});
+
+test('mixed speeds in one message log as separate deals', () => {
+  assert.deepEqual(parseDealMessage('1g and 500').speeds, ['1gig', '500mb']);
+  assert.deepEqual(parseDealMessage('2g + 500').speeds, ['2gig', '500mb']);
+  assert.deepEqual(parseDealMessage('1g & 500').speeds, ['1gig', '500mb']);
+  assert.deepEqual(parseDealMessage('1g+500').speeds, ['1gig', '500mb']);
+  assert.equal(parseDealMessage('1g + dinner').ok, false, 'every piece must still be a speed');
+});

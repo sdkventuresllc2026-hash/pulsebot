@@ -81,7 +81,7 @@ const {
   appendMessageLogsBatch,
   backfillLogMarketTags,
 } = require('./storage');
-const { parseDealMessage, detectTextLogIntent, isQuickNaturalLog } = require('./deal-parser');
+const { parseDealMessage, detectTextLogIntent, isQuickNaturalLog, looksLikeDealAttempt, missedReplyDue, MISSED_REPLY } = require('./deal-parser');
 const { parseLeaderboardTextIntent, parseTextCommandIntent } = require('./leaderboard-text');
 const {
   isApprovedDealChannel,
@@ -158,6 +158,7 @@ const {
 } = require('./gamification-engine');
 const { postTfiberDiscordProof, postBlitzMove, postBlitzSeat, postRosterCheck, postBlitzLifecycle, kickCanvassSync } = require('./fiberSalesOsClient');
 const accessSync = require('./access-sync');
+const { replaceLiveBoard } = require('./live-board');
 const blitzSeat = require('./blitz-seat');
 const doorBoard = require('./door-board');
 const boardScope = require('./board-scope');
@@ -964,7 +965,7 @@ async function handlePhase3Master(interaction, period = 'alltime') {
   const hour = localHour(new Date(), getTimeZone());
   const showQuarter = timeframe === 'daily';
 
-  await interaction.editReply({
+  const sent = await interaction.editReply({
     content: '',
     embeds: [asCard(formatPhase3Master(
       phase3Rows(logs),
@@ -974,6 +975,8 @@ async function handlePhase3Master(interaction, period = 'alltime') {
       resolveDateContext(timeframe, new Date(), getTimeZone()),
     ))],
   });
+  // Latest live board only (Danny 2026-12-09): the new today board replaces Pulse's previous one in this chat.
+  await replaceLiveBoard(interaction.channel, sent, client.user?.id).catch(() => {});
 }
 
 async function handleQuarter(interaction) {
@@ -1189,6 +1192,7 @@ async function handleTextLeaderboard(message, intent) {
     });
     if (!sent) return;
     await message.delete().catch(() => {});
+    await replaceLiveBoard(message.channel, sent, client.user?.id).catch(() => {}); // newest today board only (12/9)
     const rows = content
       .split('\n')
       .filter((line) => /^\d+\. /.test(line))
@@ -4428,6 +4432,7 @@ async function replySlashHint(message, hintKey) {
 // Owner 2026-10-29 (Caleb Head, #michigan): his screenshot and the "1g" six seconds later were handled at the same time
 // and never met. One rep's messages run one at a time, oldest first, so the screenshot settles before the text.
 const perUserQueue = new Map();
+const missedDealReplies = new Map(); // userId → last "Didn't catch that" (ms); a restart only resets the 10 minute wait
 client.on('messageCreate', (message) => {
   const key = message.author?.id || 'unknown';
   const run = (perUserQueue.get(key) || Promise.resolve())
@@ -4495,9 +4500,14 @@ async function onMessage(message) {
       // Owner 2026-10-19: an upgrade sentence logs as a flagged deal; a typed install time lands on the order.
       if (isTfiberProofChannel && (await handleUpgradeDeal(message, channel))) return;
       if (isTfiberProofChannel && (await handleTypedInstallTime(message, channel))) return;
+      let handled = false;
       if (isTfiberProofChannel && (messageHasScreenshot || extractTmoOrderId(message.content))) {
-        const handled = await handleTfiberProofChannelUpload(message, channel);
+        handled = await handleTfiberProofChannelUpload(message, channel);
         if (!handled) rememberTfiberChannelScreenshot(message, channel);
+      }
+      // Missed deal (Danny 2026-12-09): it looks like a deal but did not parse. One reply per person per 10 minutes.
+      if (!handled && looksLikeDealAttempt(message.content, messageHasScreenshot) && missedReplyDue(missedDealReplies, message.author.id)) {
+        await message.reply({ content: MISSED_REPLY, allowedMentions: { parse: [] } }).catch(() => {});
       }
       return;
     }
