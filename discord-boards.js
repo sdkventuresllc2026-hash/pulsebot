@@ -1,0 +1,365 @@
+/**
+ * Discord boards v1 (outputs/discord-standard/STANDARD.md, Danny 12/9): crew board, company board, Monday most effective,
+ * welcome and #wins moments. TEST ONLY: every post goes through sendBoardPost, which posts to BOARDS_TEST_CHANNEL_ID and
+ * nowhere else; with that unset nothing posts. Real channels come in a later change, after Danny approves.
+ *
+ * Cards: this build posts the standard's text board (its "picture fails" state, mocks 25, 34, 35). The image card is a
+ * later next/og route in the OS (STANDARD 4.5).
+ *
+ * Data: doors from the OS access roster (Canvass, doorsToday) and the OS doors route (Monday week). Sales from Pulse's
+ * own deal log, only deals on the board with proof received where proof is needed (STANDARD 3, shared rules).
+ */
+const fs = require('fs');
+const { dataPath } = require('./paths');
+
+const ET = 'America/New_York';
+const LINK = '-# [Full board on fibersales.co](https://www.fibersales.co/leaderboard)';
+const MIN_DOORS = 150, MIN_SALES = 3; // Monday minimum, Danny reviews Mon Jan 11, 2027
+const WINS_DAILY_CAP = 6;
+const PENDING_PROOF = new Set(['NEEDS_SCREENSHOT', 'NEEDS_REVIEW', 'UNLINKED_USER']);
+
+// ---------- the one guard ----------
+function boardsTestChannelId(env = process.env) {
+  return String(env.BOARDS_TEST_CHANNEL_ID || '').trim() || null;
+}
+
+/** Every new board, welcome and #wins post goes through here. Test channel only; unset = nothing posts.
+ *  `pingIds`: the only people a post may notify (the staff member who fired it by hand). Scheduled test posts ping nobody. */
+async function sendBoardPost(guild, { label = '', content, userIds = [], components } = {}, { pingIds = [], env = process.env } = {}) {
+  const id = boardsTestChannelId(env);
+  if (!id || !content) return { sent: false, reason: id ? 'empty' : 'off' };
+  const ch = guild.channels.cache.get(id) || (await guild.channels.fetch(id).catch(() => null));
+  if (!ch || !ch.isTextBased?.()) return { sent: false, reason: 'no test channel in this server' };
+  if (label) await ch.send({ content: `-# Test: ${label}`, allowedMentions: { parse: [] } });
+  await ch.send({ content, ...(components ? { components } : {}), allowedMentions: { parse: [], users: userIds.filter((u) => pingIds.includes(u)) } });
+  return { sent: true };
+}
+
+// ---------- small helpers ----------
+const fmt = (n) => n.toLocaleString('en-US');
+const plural = (n, one) => `${fmt(n)} ${one}${n === 1 ? '' : 's'}`;
+const andList = (xs) => (xs.length > 2 ? `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}` : xs.join(' and '));
+const dayKey = (date, tz = ET) => new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
+const hourIn = (date, tz) => Number(new Intl.DateTimeFormat('en-US', { timeZone: tz, hour: '2-digit', hour12: false }).format(date)) % 24;
+const dayLabel = (date, tz = ET) => date.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: tz });
+const timeLabel = (date, tz = ET) => date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: tz });
+const keyDate = (key) => new Date(`${key}T12:00:00Z`);
+const shortDay = (key) => keyDate(key).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+const addDays = (key, n) => new Date(Date.parse(`${key}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+const weekStart = (key) => addDays(key, -((keyDate(key).getUTCDay() + 6) % 7));
+/** Monday to Sunday of the week before the one holding `todayKey`. */
+const lastWeek = (todayKey) => ({ from: addDays(weekStart(todayKey), -7), to: addDays(weekStart(todayKey), -1) });
+const tagOf = (p) => (p.discordId ? `<@${p.discordId}>` : p.name); // no Discord link: plain name, same spot (1.4)
+const cleanName = (name) => String(name || '').replace(/\s*[—–-]\s*selling profile\s*$/i, '').replace(/\s*\(selling profile\)\s*$/i, '').trim();
+
+// shortcut: time zone by state; split states (TN, FL panhandle, KY, IN) follow their larger half. Upgrade with a market tz field.
+const CENTRAL = new Set(['AL', 'AR', 'IA', 'IL', 'KS', 'LA', 'MN', 'MO', 'MS', 'ND', 'NE', 'OK', 'SD', 'TN', 'TX', 'WI']);
+const tzForState = (state) => (CENTRAL.has(String(state || '').trim().toUpperCase()) ? 'America/Chicago' : ET);
+/** The crew's quarter word at its own time: Q4 is 8 to 9 PM, after 9 the night is Final (day-quarters.js hours). */
+function quarterWord(hour) {
+  if (hour >= 21) return 'Final';
+  if (hour >= 20) return 'Q4';
+  if (hour >= 17) return 'Q3';
+  if (hour >= 15) return 'Q2';
+  return 'Q1';
+}
+
+// ---------- people and counts ----------
+const RANK = { hidden: 3, group: 2, all: 1 };
+const boardRank = (b) => RANK[String(b).split(':')[0]] || 0;
+
+/** roster.active → one person per human: name, Discord ids, crew, board group, doors today (null = not in Canvass).
+ *  Hidden branches and anyone `exclude` matches (Danny) never show (2.2, 1.2). */
+function buildPeople(active, exclude = () => false) {
+  const byHuman = new Map();
+  for (const r of active || []) {
+    const key = r.human || cleanName(r.name).toLowerCase();
+    const p = byHuman.get(key) || { key, name: cleanName(r.name), ids: [], discordId: null, crew: null, board: null, doorsToday: null, excluded: false };
+    if (r.discordUserId && !p.ids.includes(r.discordUserId)) p.ids.push(r.discordUserId);
+    p.discordId = p.discordId || r.discordUserId || null;
+    p.crew = p.crew || r.blitz || null;
+    if (r.board && boardRank(r.board) > boardRank(p.board)) p.board = r.board;
+    if (r.doorsToday != null) p.doorsToday = Math.max(p.doorsToday ?? 0, r.doorsToday);
+    if (exclude(r)) p.excluded = true;
+    byHuman.set(key, p);
+  }
+  return [...byHuman.values()].filter((p) => !p.excluded && p.board && p.board !== 'hidden');
+}
+
+const logDay = (l) => l.date || String(l.timestamp || '').slice(0, 10);
+/** Deals on the board: proof received where proof is needed. `logs` are already active and in approved channels. */
+const countedLogs = (logs) => (logs || []).filter((l) => !PENDING_PROOF.has(l.tfiberProofStatus));
+/** userId → sales from `from` to `to` (bot-day keys, inclusive). */
+function salesByUser(logs, from, to = from) {
+  const out = new Map();
+  for (const l of countedLogs(logs)) {
+    const d = logDay(l);
+    if (d >= from && d <= to) out.set(l.userId, (out.get(l.userId) || 0) + 1);
+  }
+  return out;
+}
+const salesOf = (p, sales) => p.ids.reduce((n, id) => n + (sales.get(id) || 0), 0);
+
+// ---------- ranking (ported from build-v10.mjs) ----------
+// Ties share a rank; most doors first, then first name.
+const ranked = (rows) => [...rows].sort((a, b) => b.doors - a.doors || a.name.localeCompare(b.name))
+  .map((r, _, all) => ({ ...r, rank: 1 + all.filter((x) => x.doors > r.doors).length }));
+// Everyone at or above the cutoff rank, so a tie at the cutoff is never split.
+const upTo = (rows, cutoff) => rows.filter((r) => r.rank <= cutoff);
+// A row for anyone with doors or a sale. A sale with 0 doors ranks last.
+const onBoard = (rows) => ranked(rows.filter((r) => r.doors > 0 || r.sales > 0));
+const sum = (rows, k) => rows.reduce((n, r) => n + r[k], 0);
+const topLine = (top) => `Tonight's top${top.length === 1 ? '' : ` ${top.length}`}: ${top.map(tagOf).join(' ')}`;
+const idsOf = (rows) => rows.map((r) => r.discordId).filter(Boolean);
+const totalLine = (doors, sales, reps) => `${fmt(doors)} doors${sales ? `, ${plural(sales, 'sale')}` : ''} from ${reps} reps`;
+const rowLine = (r, crew = false) => `${r.rank} ${r.name}${crew ? `, ${r.crew}` : ''}, ${plural(r.doors, 'door')}${r.sales ? `, ${plural(r.sales, 'sale')}` : ''}`;
+
+/** Crew board text (3.1, mock 25). rows: everyone on the crew { name, discordId, doors, sales, inCanvass }. Null = no post. */
+function crewBoardText({ crew, day, asOf, quarter, rows }) {
+  const all = onBoard(rows);
+  if (!all.some((r) => r.doors > 0)) return null; // nobody knocked: no post
+  const shown = upTo(all, 10), top = upTo(all, 3);
+  const zeros = rows.filter((r) => r.inCanvass && r.doors === 0 && r.sales === 0).map((r) => r.name).sort();
+  // No doors names only on the final board, only when 3 or more knocked, never when "more" are off the list (1.6).
+  const zeroLine = zeros.length && quarter === 'Final' && all.length >= 3 && all.length === shown.length ? `No doors tonight: ${andList(zeros)}` : null;
+  const lines = [
+    topLine(top),
+    `**Doors tonight, ${crew}, ${day}.** As of ${asOf}${quarter === 'Final' ? ', final' : `, ${quarter}`}.`,
+    ...shown.map((r) => rowLine(r)),
+    zeroLine,
+    all.length > 1 ? totalLine(sum(all, 'doors'), sum(all, 'sales'), all.length) : null, // one person: no total (24)
+    LINK,
+  ];
+  return { content: lines.filter(Boolean).join('\n'), userIds: idsOf(top) };
+}
+
+/** Company board text (3.2, mock 34). rows: everyone in the group, with crew. Null when fewer than 2 knocked. */
+function companyBoardText({ day, asOf, rows }) {
+  const all = onBoard(rows);
+  if (all.length < 2 || !all.some((r) => r.doors > 0)) return null; // one person: their crew board covers it
+  const shown = upTo(all, 10), top = upTo(all, 3), also = shown.filter((r) => r.rank > 3);
+  const lines = [
+    topLine(top),
+    `**Doors tonight, top ${Math.min(10, shown.length)}, ${day}.** As of ${asOf}.`,
+    ...shown.map((r) => rowLine(r, true)),
+    totalLine(sum(all, 'doors'), sum(all, 'sales'), all.length),
+    also.length ? `-# Also on the board: ${also.map(tagOf).join(' ')}` : null,
+    LINK,
+  ];
+  return { content: lines.filter(Boolean).join('\n'), userIds: idsOf([...top, ...also]) };
+}
+
+// Monday: most effective = fewest doors per sale, to the whole door, from 150 doors and 3 sales (3.3).
+const ratioOf = (r) => Math.round(r.doors / r.sales);
+function effective(rows) {
+  const q = rows.filter((r) => r.doors >= MIN_DOORS && r.sales >= MIN_SALES).map((r) => ({ ...r, ratio: ratioOf(r) }))
+    .sort((a, b) => a.ratio - b.ratio || b.sales - a.sales || a.name.localeCompare(b.name));
+  return q.map((r) => ({ ...r, rank: 1 + q.filter((x) => x.ratio < r.ratio || (x.ratio === r.ratio && x.sales > r.sales)).length }));
+}
+const mostDoors = (rows) => { const max = Math.max(...rows.map((r) => r.doors)); return rows.filter((r) => r.doors === max).sort((a, b) => a.name.localeCompare(b.name)); };
+
+/** Monday text (3.3, mock 35). rows: everyone in the group with last week's doors and sales. Null under 3 knocked. */
+function mondayText({ range, rows }) {
+  const worked = rows.filter((r) => r.doors > 0 || r.sales > 0);
+  if (rows.filter((r) => r.doors > 0).length < 3) return null;
+  const total = totalLine(sum(worked, 'doors'), sum(worked, 'sales'), worked.length);
+  const top = upTo(effective(rows), 3), md = mostDoors(rows);
+  if (!top.length) {
+    return {
+      content: [`Most doors last week: ${andList(md.map(tagOf))}, ${fmt(md[0].doors)}.`, total,
+        `-# Next week, most effective goes to the fewest doors per sale from ${MIN_DOORS} doors and ${MIN_SALES} sales.`, LINK].join('\n'),
+      userIds: idsOf(md),
+    };
+  }
+  const champs = top.filter((r) => r.rank === 1), rest = top.filter((r) => r.rank > 1);
+  const tagged = new Set(top.map((r) => r.name)); // each person is tagged once a post
+  const mdTag = `Most doors: ${andList(md.map((r) => (tagged.has(r.name) ? r.name : tagOf(r))))}, ${fmt(md[0].doors)}.`;
+  const lead = champs.length > 1
+    ? `${andList(champs.map(tagOf))} were last week's most effective reps. 1 sale every ${champs[0].ratio} doors each.`
+    : `${tagOf(champs[0])} was last week's most effective rep. 1 sale every ${champs[0].ratio} doors.`;
+  const lines = [
+    lead,
+    `**Most effective, ${range}.**`,
+    ...top.map((r) => `${r.rank} ${r.name}, 1 sale every ${r.ratio} doors, ${plural(r.sales, 'sale')} from ${fmt(r.doors)} doors`),
+    `Most doors: ${md.map((r) => r.name).join(' and ')}, ${fmt(md[0].doors)}`,
+    total,
+    `-# ${rest.length ? `Also in the top ${top.length}: ${rest.map(tagOf).join(' ')}. ` : ''}${mdTag}`,
+    `-# Most effective needs ${MIN_DOORS} doors and ${MIN_SALES} sales in the week.`,
+    LINK,
+  ];
+  return { content: lines.join('\n'), userIds: idsOf([...top, ...md.filter((r) => !tagged.has(r.name))]) };
+}
+
+/** Welcome (3.6) as text: the card's two lines, then the line under the card. The button is "Set my name". */
+const WELCOME_TEXT = [
+  '**Welcome to FiberSales.**',
+  'One step: **Set my name**. Your team chat opens right after.',
+  'When it asks, type your full name the way it shows on fibersales.co.',
+].join('\n');
+
+// ---------- building every board for one snapshot ----------
+/** One snapshot a night: crew boards. tzOf(crew) → the crew's time zone. */
+function crewPosts(people, sales, at, tzOf) {
+  const byCrew = new Map();
+  for (const p of people) if (p.crew) (byCrew.get(p.crew) || byCrew.set(p.crew, []).get(p.crew)).push(p);
+  const out = [];
+  for (const [crew, members] of byCrew) {
+    const tz = tzOf(crew);
+    const rows = members.map((p) => ({ name: p.name, discordId: p.discordId, doors: p.doorsToday ?? 0, sales: salesOf(p, sales), inCanvass: p.doorsToday != null }));
+    const text = crewBoardText({ crew, day: dayLabel(at, tz), asOf: timeLabel(at, tz), quarter: quarterWord(hourIn(at, tz)), rows });
+    if (text) out.push({ crew, ...text });
+  }
+  return out.sort((a, b) => a.crew.localeCompare(b.crew));
+}
+
+function companyPosts(people, sales, at) {
+  const out = [];
+  for (const [board, members] of groupBy(people, (p) => p.board)) {
+    const rows = members.map((p) => ({ name: p.name, discordId: p.discordId, crew: p.crew || '', doors: p.doorsToday ?? 0, sales: salesOf(p, sales) }));
+    const text = companyBoardText({ day: dayLabel(at), asOf: `${timeLabel(at)} ET`, rows });
+    if (text) out.push({ board, ...text });
+  }
+  return out;
+}
+
+/** weekDoors: { [human]: doors } from the OS doors route; weekSales: userId → sales last week. */
+function mondayPosts(people, weekDoors, weekSales, { from, to }) {
+  const out = [];
+  const range = `${shortDay(from)} to ${shortDay(to)}`;
+  for (const [board, members] of groupBy(people, (p) => p.board)) {
+    const rows = members.map((p) => ({ name: p.name, discordId: p.discordId, doors: weekDoors[p.key] || 0, sales: salesOf(p, weekSales) }));
+    const text = mondayText({ range, rows });
+    if (text) out.push({ board, ...text });
+  }
+  return out;
+}
+
+function groupBy(xs, f) {
+  const m = new Map();
+  for (const x of xs) (m.get(f(x)) || m.set(f(x), []).get(f(x))).push(x);
+  return m;
+}
+
+/** A readable name for a board group in test labels: its managers' names. */
+function groupLabel(board, active) {
+  if (board === 'all') return 'the shared board';
+  const ids = String(board).replace(/^group:/, '').split(',');
+  const names = ids.map((id) => (active || []).find((r) => r.id === id && r.kind === 'manager')?.name).filter(Boolean).map(cleanName);
+  return names.length ? `${andList(names)}'s group` : board;
+}
+
+// ---------- #wins moments (3.4, wording and order wait on Danny's yes) ----------
+const ORDER = ['monster', 'ten', 'pb', 'took1', 'first'];
+const ALWAYS_POST = new Set(['monster', 'ten']); // past the daily cap too
+const winsLine = {
+  monster: (tag, n, crew) => `**Monster day.** ${tag} just hit ${n} sales in ${crew}.`,
+  ten: (tag, n, crew) => `**Ten spot.** ${tag} just hit ${n} sales in ${crew}.`,
+  pb: (tag, n, crew) => `**Personal best.** ${tag} just hit ${n} sales in ${crew}.`,
+  took1: (tag, n) => `**Took #1.** ${tag} leads the group today with ${n} sales.`,
+  first: (tag, _n, crew) => `**First deal.** ${tag} just got a first sale in ${crew}.`,
+};
+const oldBestLine = (best) => `-# Old best was ${best.count} on ${shortDay(best.day)}.`;
+
+/** human → { count, day } best day before `today` (earliest day it was reached), and who sold before today at all. */
+function historyBefore(logs, idToHuman, today) {
+  const perDay = new Map();
+  for (const l of countedLogs(logs)) {
+    const h = idToHuman.get(l.userId), d = logDay(l);
+    if (!h || !d || d >= today) continue;
+    const k = `${h}|${d}`;
+    perDay.set(k, (perDay.get(k) || 0) + 1);
+  }
+  const best = new Map();
+  for (const [k, count] of perDay) {
+    const [h, day] = k.split('|');
+    const b = best.get(h);
+    if (!b || count > b.count || (count === b.count && day < b.day)) best.set(h, { count, day });
+  }
+  return best;
+}
+
+/**
+ * One pass: compare today's on-board sales per person with the last pass and return the #wins posts. Pure.
+ * state = { day, counts: { human: n }, done: { human: [keys] }, posts: { board: n } }. A new day (or a first run) seeds
+ * the counts and posts nothing, so turning this on mid-day never floods #wins.
+ */
+function winsPass({ state, today, people, logs }) {
+  const idToHuman = new Map();
+  for (const p of people) for (const id of p.ids) idToHuman.set(id, p.key);
+  const sales = salesByUser(logs, today);
+  const counts = Object.fromEntries(people.map((p) => [p.key, salesOf(p, sales)]));
+  if (!state || state.day !== today) return { posts: [], state: { day: today, counts, done: {}, posts: {} } };
+
+  const prev = state.counts || {};
+  const done = Object.fromEntries(Object.entries(state.done || {}).map(([k, v]) => [k, [...v]]));
+  const best = historyBefore(logs, idToHuman, today);
+  const crewFallback = new Map();
+  for (const l of countedLogs(logs)) { const h = idToHuman.get(l.userId); if (h && logDay(l) === today) crewFallback.set(h, l.marketName || l.blitzName || ''); }
+
+  const candidates = [];
+  for (const [board, members] of groupBy(people, (p) => p.board)) {
+    const others = (p, src) => Math.max(0, ...members.filter((x) => x.key !== p.key).map((x) => src[x.key] || 0));
+    for (const p of members) {
+      const c = counts[p.key] || 0, was = prev[p.key] || 0;
+      if (c <= was) continue;
+      const mine = done[p.key] || (done[p.key] = []);
+      const hit = [];
+      const once = (key) => (mine.includes(key) ? false : (mine.push(key), true));
+      if ([15, 20].filter((t) => was < t && t <= c).map((t) => once(`monster${t}`)).some(Boolean)) hit.push('monster');
+      if (was < 10 && c >= 10 && once('ten')) hit.push('ten');
+      const b = best.get(p.key);
+      if (b && b.count >= 1 && was <= b.count && c > b.count && once('pb')) hit.push('pb');
+      if (c >= 3 && c > others(p, counts) && was <= others(p, prev) && others(p, prev) > 0 && once('took1')) hit.push('took1');
+      if (!b && was === 0 && once('first')) hit.push('first');
+      if (!hit.length) continue;
+      const lead = ORDER.find((m) => hit.includes(m));
+      const crew = p.crew || crewFallback.get(p.key) || '';
+      const lines = [winsLine[lead](tagOf(p), c, crew)];
+      if (hit.includes('pb')) lines.push(oldBestLine(b)); // the record line, once a day (the pb key is now done)
+      candidates.push({ board, lead, content: lines.join('\n'), userIds: p.discordId ? [p.discordId] : [] });
+    }
+  }
+  // Biggest first, so when one slot is left the bigger moment gets it. Monster day and Ten spot always post.
+  candidates.sort((a, b) => ORDER.indexOf(a.lead) - ORDER.indexOf(b.lead));
+  const postsToday = { ...(state.posts || {}) };
+  const posts = [];
+  for (const c of candidates) {
+    const n = postsToday[c.board] || 0;
+    if (n >= WINS_DAILY_CAP && !ALWAYS_POST.has(c.lead)) continue;
+    postsToday[c.board] = n + 1;
+    posts.push(c);
+  }
+  return { posts, state: { day: today, counts, done, posts: postsToday } };
+}
+
+/** Made up samples of each moment, for the on demand preview only. */
+function winsSamples(tag) {
+  return [
+    `${winsLine.monster(tag, 15, 'Slidell')}`,
+    `${winsLine.ten(tag, 10, 'Slidell')}\n${oldBestLine({ count: 9, day: '2026-11-14' })}`,
+    `${winsLine.pb(tag, 7, 'Slidell')}\n${oldBestLine({ count: 6, day: '2026-11-14' })}`,
+    winsLine.took1(tag, 4),
+    winsLine.first(tag, 1, 'Clayton'),
+  ];
+}
+
+// ---------- posted once marks, kept in the data volume ----------
+const STATE_FILE = () => dataPath('boards-state.json');
+function loadState() {
+  try { return JSON.parse(fs.readFileSync(STATE_FILE(), 'utf8')); } catch { return {}; }
+}
+function saveState(s) {
+  // Write then rename, so a crash mid write never leaves an empty file.
+  try { fs.writeFileSync(`${STATE_FILE()}.tmp`, JSON.stringify(s)); fs.renameSync(`${STATE_FILE()}.tmp`, STATE_FILE()); } catch (err) { console.error('[boards] state save failed:', err.message || err); }
+}
+
+module.exports = {
+  ET, LINK, WELCOME_TEXT,
+  boardsTestChannelId, sendBoardPost,
+  dayKey, hourIn, lastWeek, tzForState, quarterWord,
+  buildPeople, salesByUser, countedLogs,
+  crewBoardText, companyBoardText, mondayText, effective,
+  crewPosts, companyPosts, mondayPosts, groupLabel,
+  winsPass, winsSamples,
+  loadState, saveState,
+};

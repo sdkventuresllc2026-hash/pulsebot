@@ -231,7 +231,21 @@ async function fetchBoardVersion(fetchImpl = fetch) {
   }
 }
 
+/** Canvass doors per person from `from` to `to` (YYYY-MM-DD, ET): { ok, syncedAt, doors: { [human]: n } }. Monday board. Never throws. */
+async function fetchDoorsBetween(from, to, fetchImpl = fetch) {
+  if (!isFiberSalesOsConfigured()) return { ok: false, disabled: true };
+  try {
+    const response = await fetchImpl(`${osBaseUrl()}/api/internal/discord/doors?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, { headers: { 'x-pulse-os-secret': osSecret() } });
+    const json = await response.json().catch(() => null);
+    if (!response.ok || json?.error) return { ok: false, message: json?.error || `HTTP ${response.status}` };
+    return { ok: true, syncedAt: json?.data?.syncedAt ?? null, doors: json?.data?.doors || {} };
+  } catch (err) {
+    return { ok: false, message: err?.message || String(err) };
+  }
+}
+
 module.exports = {
+  fetchDoorsBetween,
   fetchHousingNudges,
   fetchBoardVersion,
   isFiberSalesOsConfigured,

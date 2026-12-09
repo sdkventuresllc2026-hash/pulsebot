@@ -3973,6 +3973,135 @@ async function fixOct29CalebHead() {
 client.once('clientReady', onClientReady);
 client.once('ready', onClientReady);
 
+// ---------- Discord boards v1 (STANDARD.md, Danny 12/9): TEST ONLY ----------
+// Every post below goes through boards.sendBoardPost, which posts to BOARDS_TEST_CHANNEL_ID and nowhere else. With that
+// env var unset none of this runs. Crew chats, #leaderboard and #wins stay off until a later change after Danny approves.
+const boards = require('./discord-boards');
+const { fetchDoorsBetween } = require('./fiberSalesOsClient');
+
+/** Danny never shows on a board (same rule as the door board): the Owner role, or the owner's names. */
+function boardsExclude(guild) {
+  const ownerIds = new Set(guild.members.cache.filter((m) => m.roles.cache.some((r) => r.name === 'Owner')).map((m) => m.id));
+  return (p) => Boolean(p.discordUserId && ownerIds.has(p.discordUserId)) || /^(seungeon|danny)\b/i.test(p.name || '');
+}
+
+/** The crew's time zone from its market's state (Slidell, LA is Central). */
+function boardsCrewTz(crew) {
+  const found = resolveMarket(crew);
+  return boards.tzForState(found && found.matchedBy !== 'fuzzy' ? found.market.state : null);
+}
+
+/** One snapshot: the roster (doors, crews, groups) and the deal log, read at the same moment. */
+async function boardsSnapshot(guild) {
+  const roster = await fetchAccessRoster(fetch, { fresh: true });
+  if (!roster.ok) return { ok: false, why: `roster: ${roster.message || roster.status || 'failed'}` };
+  const data = await readLeaderboard();
+  const at = new Date();
+  return {
+    ok: true, at, roster,
+    fresh: doorBoard.syncIsFresh(roster.doorsSyncedAt, at.getTime()),
+    people: boards.buildPeople(roster.active, boardsExclude(guild)),
+    logs: approvedDealLogs(activeDealLogs(data)),
+  };
+}
+
+const boardsTodaySales = (snap) => boards.salesByUser(snap.logs, fmtDateInTz(snap.at, getTimeZone()));
+
+async function postCrewBoards(guild, snap, { only = '', pingIds = [] } = {}) {
+  let n = 0;
+  for (const post of boards.crewPosts(snap.people, boardsTodaySales(snap), snap.at, boardsCrewTz)) {
+    if (only && post.crew.toLowerCase() !== only.toLowerCase()) continue;
+    if ((await boards.sendBoardPost(guild, { label: `crew board for ${post.crew} (would go in that crew chat)`, ...post }, { pingIds })).sent) n++;
+  }
+  return n;
+}
+
+async function postCompanyBoards(guild, snap, { pingIds = [] } = {}) {
+  let n = 0;
+  for (const post of boards.companyPosts(snap.people, boardsTodaySales(snap), snap.at)) {
+    const label = `company board for ${boards.groupLabel(post.board, snap.roster.active)} (would go in that group's #leaderboard)`;
+    if ((await boards.sendBoardPost(guild, { label, ...post }, { pingIds })).sent) n++;
+  }
+  return n;
+}
+
+async function postMondayBoards(guild, snap, { pingIds = [] } = {}) {
+  const week = boards.lastWeek(boards.dayKey(snap.at));
+  const doors = await fetchDoorsBetween(week.from, week.to);
+  if (!doors.ok || !doors.syncedAt) {
+    await boards.sendBoardPost(guild, { content: `No Monday board: the OS doors for ${week.from} to ${week.to} did not load (${doors.message || 'no fresh Canvass data'}).` });
+    return 0;
+  }
+  let n = 0;
+  for (const post of boards.mondayPosts(snap.people, doors.doors, boards.salesByUser(snap.logs, week.from, week.to), week)) {
+    const label = `Monday most effective for ${boards.groupLabel(post.board, snap.roster.active)} (would go in that group's #leaderboard)`;
+    if ((await boards.sendBoardPost(guild, { label, ...post }, { pingIds })).sent) n++;
+  }
+  return n;
+}
+
+function welcomeButtonRow() {
+  return new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId(SET_NAME_ID).setLabel('Set my name').setStyle(ButtonStyle.Primary));
+}
+
+async function postWelcomePreview(guild) {
+  const out = await boards.sendBoardPost(guild, { label: 'welcome (would be pinned in #welcome)', content: boards.WELCOME_TEXT, components: [welcomeButtonRow()] });
+  return out.sent ? 1 : 0;
+}
+
+async function postWinsSamples(guild, userId) {
+  let n = 0;
+  for (const content of boards.winsSamples(`<@${userId}>`)) {
+    if ((await boards.sendBoardPost(guild, { label: '#wins moment sample, made up counts, draft wording', content, userIds: [userId] }, { pingIds: [userId] })).sent) n++;
+  }
+  return n;
+}
+
+/** Live #wins moments: one pass over today's on-board sales. State (counts, done, cap) lives in boards-state.json. */
+async function runWinsPass(guild) {
+  const roster = await fetchAccessRoster();
+  if (!roster.ok) return;
+  const data = await readLeaderboard();
+  const st = boards.loadState();
+  const out = boards.winsPass({
+    state: st.wins, today: fmtDateInTz(new Date(), getTimeZone()),
+    people: boards.buildPeople(roster.active, boardsExclude(guild)), logs: approvedDealLogs(activeDealLogs(data)),
+  });
+  boards.saveState({ ...boards.loadState(), wins: out.state }); // saved before posting: a failed send never posts twice
+  for (const post of out.posts) {
+    await boards.sendBoardPost(guild, { label: `#wins moment for ${boards.groupLabel(post.board, roster.active)} (would go in that group's #wins)`, ...post })
+      .catch((err) => console.error(`[boards] wins: ${err?.message || err}`));
+  }
+}
+
+/** "pulse boards crew [name] | company | monday | welcome | wins | all": fire boards once, into the test channel. Staff only. */
+async function handleBoardsCommand(message) {
+  const m = String(message.content || '').trim().match(/^pulse\s+boards(?:\s+(crew|company|monday|welcome|wins|all))?(?:\s+(.+))?$/i);
+  if (!m) return false;
+  const member = message.member ?? (await message.guild.members.fetch(message.author.id).catch(() => null));
+  if (!canUseAdminMember(message.author.id, member)) {
+    await message.reply({ content: 'Permission denied. Administrators only.', allowedMentions: { parse: [] } }).catch(() => {});
+    return true;
+  }
+  const reply = (content) => message.reply({ content, allowedMentions: { parse: [] } }).catch(() => {});
+  if (!boards.boardsTestChannelId()) { await reply('Boards are off: BOARDS_TEST_CHANNEL_ID is not set on Railway.'); return true; }
+  const kind = (m[1] || '').toLowerCase();
+  if (!kind) { await reply('Use: pulse boards crew [crew name], company, monday, welcome, wins or all. Posts go to the test channel only.'); return true; }
+  const guild = message.guild, pingIds = [message.author.id];
+  let n = 0;
+  if (kind === 'welcome' || kind === 'all') n += await postWelcomePreview(guild);
+  if (kind === 'wins' || kind === 'all') n += await postWinsSamples(guild, message.author.id);
+  if (['crew', 'company', 'monday', 'all'].includes(kind)) {
+    const snap = await boardsSnapshot(guild);
+    if (!snap.ok) { await reply(`Could not read the OS: ${snap.why}`); return true; }
+    if (kind === 'crew' || kind === 'all') n += await postCrewBoards(guild, snap, { only: kind === 'crew' ? (m[2] || '').trim() : '', pingIds });
+    if (kind === 'company' || kind === 'all') n += await postCompanyBoards(guild, snap, { pingIds });
+    if (kind === 'monday' || kind === 'all') n += await postMondayBoards(guild, snap, { pingIds });
+  }
+  await reply(`Posted ${n} test post${n === 1 ? '' : 's'} to <#${boards.boardsTestChannelId()}>.`);
+  return true;
+}
+
 async function bootstrap() {
   const appId = process.env.CLIENT_ID || client.application?.id || 'unknown';
   console.log(
@@ -4149,6 +4278,55 @@ async function bootstrap() {
     };
     setInterval(() => runHousingNudges().catch((err) => console.error('[housing-nudge]', err?.message || err)), 5 * 60 * 1000).unref?.();
     setInterval(() => runBlitzLifecycle('tick').catch((err) => console.error('[lifecycle]', err?.message || err)), 5 * 60 * 1000).unref?.();
+    // Discord boards v1, TEST ONLY (boards.sendBoardPost). Nothing runs unless BOARDS_TEST_CHANNEL_ID is set.
+    // ET times from the standard: Canvass sync 9:25 PM, one snapshot 9:31 PM, crew boards 9:45 PM, company 9:46 PM,
+    // Monday most effective 10:00 AM. Posted once marks are saved in boards-state.json; the snapshot is in memory
+    // (after a restart the boards read fresh counts at post time).
+    let boardsSnap = null;
+    const runBoardsTick = async () => {
+      if (!boards.boardsTestChannelId()) return; // real channels stay off until Danny approves
+      const now = new Date();
+      const day = boards.dayKey(now), hour = boards.hourIn(now, boards.ET);
+      const minute = Number(new Intl.DateTimeFormat('en-US', { timeZone: boards.ET, minute: '2-digit' }).format(now));
+      const weekday = new Intl.DateTimeFormat('en-US', { timeZone: boards.ET, weekday: 'short' }).format(now);
+      // Posted once marks (keep two weeks). Read and merged on every write, so the wins pass's own state is never overwritten.
+      const once = (key) => {
+        const st = boards.loadState();
+        const posted = Object.fromEntries(Object.entries(st.posted || {}).filter(([k]) => k.slice(-10) >= boards.lastWeek(day).from));
+        if (posted[key]) return false;
+        boards.saveState({ ...st, posted: { ...posted, [key]: now.toISOString() } });
+        return true;
+      };
+      const unmark = (key) => { const st = boards.loadState(); delete (st.posted || {})[key]; boards.saveState(st); };
+      for (const guild of client.guilds.cache.values()) await runWinsPass(guild).catch((err) => console.error(`[boards] wins: ${err?.message || err}`));
+      if (hour === 21 && minute >= 25 && once(`canvass ${day}`)) {
+        const out = await kickCanvassSync();
+        if (!out.ok && !out.disabled) console.error(`[boards] canvass kick: ${out.message}`);
+      }
+      if (hour === 21 && minute >= 31 && (!boardsSnap || boards.dayKey(boardsSnap.at) !== day)) {
+        const guild = client.guilds.cache.first();
+        const snap = guild ? await boardsSnapshot(guild) : null;
+        if (snap?.ok) boardsSnap = snap; else console.error(`[boards] snapshot: ${snap?.why || 'no guild'}`); // retried next minute
+      }
+      if (hour === 21 && minute >= 45 && boardsSnap && boards.dayKey(boardsSnap.at) === day) {
+        for (const guild of client.guilds.cache.values()) {
+          if (!boardsSnap.fresh) {
+            if (once(`stale ${day}`)) await boards.sendBoardPost(guild, { content: 'No boards tonight: the Canvass counts did not update this evening.' });
+            continue;
+          }
+          if (once(`crew ${day}`)) await postCrewBoards(guild, boardsSnap);
+          if (minute >= 46 && once(`company ${day}`)) await postCompanyBoards(guild, boardsSnap);
+        }
+      }
+      if (weekday === 'Mon' && hour === 10 && once(`monday ${day}`)) {
+        for (const guild of client.guilds.cache.values()) {
+          const snap = await boardsSnapshot(guild);
+          if (snap.ok) await postMondayBoards(guild, snap);
+          else { console.error(`[boards] monday: ${snap.why}`); unmark(`monday ${day}`); } // retried next minute
+        }
+      }
+    };
+    setInterval(() => runBoardsTick().catch((err) => console.error('[boards]', err?.message || err)), 60 * 1000).unref?.();
   }
 
   // Reconciliation writes desired state with permissionOverwrites.set(). Running it from an
@@ -4237,6 +4415,7 @@ async function onMessage(message) {
       return;
     }
     if (!message.channel) return;
+    if (await handleBoardsCommand(message)) return; // works in any channel (the test channel is not a deal chat)
     const dealChannel = await resolveDealChannelForMessage(message);
     if (!dealChannel || typeof dealChannel.name !== 'string' || !dealChannel.name) return;
     if (await handleTextAdminCommand(message)) return;
