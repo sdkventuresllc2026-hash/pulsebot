@@ -24,16 +24,59 @@ function boardsTestChannelId(env = process.env) {
   return String(env.BOARDS_TEST_CHANNEL_ID || '').trim() || null;
 }
 
+// ---------- groups (Danny 2026-12-09: ROS, Top Dawgs Academy, Quality Control) ----------
+/**
+ * BOARD_GROUPS (Railway, JSON): one entry per Discord group, keyed by a short name:
+ *   {"ROS": {"role": "Board ROS", "boards": ["group:<ids>", "all"], "leaderboard": "<channel id>", "wins": "<channel id>"}, ...}
+ * `boards` are the OS board keys (access roster `board`) that belong to the group; the first one names the group's board.
+ * Bad JSON or a bad entry = no groups (nothing changes).
+ */
+function boardGroups(env = process.env) {
+  let raw;
+  try { raw = JSON.parse(env.BOARD_GROUPS || '{}'); } catch { return []; }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return [];
+  return Object.entries(raw)
+    .filter(([, g]) => g && typeof g.role === 'string' && g.role.trim() && Array.isArray(g.boards) && g.boards.length)
+    .map(([key, g]) => ({ key, role: g.role.trim(), boards: g.boards.map(String), leaderboard: g.leaderboard ? String(g.leaderboard) : null, wins: g.wins ? String(g.wins) : null }));
+}
+/** BOARD_ROLE_EXTRA_IDS (Railway, JSON): {"Board QC": ["<Discord user id>"]}, people who always hold that role. */
+function boardExtraIds(env = process.env) {
+  let raw;
+  try { raw = JSON.parse(env.BOARD_ROLE_EXTRA_IDS || '{}'); } catch { return new Map(); }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return new Map();
+  return new Map(Object.entries(raw).filter(([, ids]) => Array.isArray(ids)).map(([role, ids]) => [role, new Set(ids.map(String))]));
+}
+/** The first group listing this OS board, or null. A hidden board is never in a group. */
+const groupOfBoard = (board, groups) => (board && board !== 'hidden' ? groups.find((g) => g.boards.includes(board)) || null : null);
+/** Real group channels: only with BOARD_GROUPS_LIVE=1 AND the test channel guard set. Off = everything as before. */
+const groupsLive = (env = process.env) => env.BOARD_GROUPS_LIVE === '1' && Boolean(boardsTestChannelId(env));
+/** The group channel for one board's post ('leaderboard' or 'wins'), or null = the test channel. */
+function liveChannelFor(board, kind, env = process.env) {
+  return groupsLive(env) ? groupOfBoard(board, boardGroups(env))?.[kind] || null : null;
+}
+/** Live only: each person's board becomes their group's first board, so "all" people join ROS's one board. */
+function withGroupBoards(people, env = process.env) {
+  if (!groupsLive(env)) return people;
+  const groups = boardGroups(env);
+  return people.map((p) => { const g = groupOfBoard(p.board, groups); return g ? { ...p, board: g.boards[0] } : p; });
+}
+
 /** Every new board, welcome and #wins post goes through here. Test channel only; unset = nothing posts.
- *  `pingIds`: the only people a post may notify (the staff member who fired it by hand). Scheduled test posts ping nobody. */
-async function sendBoardPost(guild, { label = '', content, userIds = [], components, files } = {}, { pingIds = [], env = process.env } = {}) {
-  const id = boardsTestChannelId(env);
-  if (!id || !content) return { sent: false, reason: id ? 'empty' : 'off' };
+ *  `pingIds`: the only people a post may notify (the staff member who fired it by hand). Scheduled test posts ping nobody.
+ *  `channelId` (live groups only): a group's own #leaderboard or #wins from BOARD_GROUPS. Any other id is refused. There the
+ *  post carries no test label and notifies the people it tags (STANDARD 1.4). */
+async function sendBoardPost(guild, { label = '', content, userIds = [], components, files } = {}, { pingIds = [], env = process.env, channelId = null } = {}) {
+  const testId = boardsTestChannelId(env);
+  if (!testId || !content) return { sent: false, reason: testId ? 'empty' : 'off' };
+  const live = Boolean(channelId);
+  if (live && !(groupsLive(env) && boardGroups(env).some((g) => g.leaderboard === channelId || g.wins === channelId))) return { sent: false, reason: 'not a group channel' };
+  const id = live ? channelId : testId;
   const ch = guild.channels.cache.get(id) || (await guild.channels.fetch(id).catch(() => null));
-  if (!ch || !ch.isTextBased?.()) return { sent: false, reason: 'no test channel in this server' };
+  if (!ch || !ch.isTextBased?.()) return { sent: false, reason: live ? 'no such group channel in this server' : 'no test channel in this server' };
   // No link previews: the "Full board on fibersales.co" link would pull in the site's embed under every post.
-  if (label) await ch.send({ content: `-# Test: ${label}`, flags: MessageFlags.SuppressEmbeds, allowedMentions: { parse: [] } });
-  await ch.send({ content, ...(components ? { components } : {}), ...(files ? { files } : {}), flags: MessageFlags.SuppressEmbeds, allowedMentions: { parse: [], users: userIds.filter((u) => pingIds.includes(u)) } });
+  if (label && !live) await ch.send({ content: `-# Test: ${label}`, flags: MessageFlags.SuppressEmbeds, allowedMentions: { parse: [] } });
+  const users = live ? userIds : userIds.filter((u) => pingIds.includes(u));
+  await ch.send({ content, ...(components ? { components } : {}), ...(files ? { files } : {}), flags: MessageFlags.SuppressEmbeds, allowedMentions: { parse: [], users } });
   return { sent: true };
 }
 
@@ -412,7 +455,7 @@ function saveState(s) {
 
 module.exports = {
   ET, LINK, WELCOME_TEXT,
-  boardsTestChannelId, sendBoardPost, sendBoardCard, withCard, altText,
+  boardsTestChannelId, sendBoardPost, boardGroups, boardExtraIds, groupOfBoard, groupsLive, liveChannelFor, withGroupBoards, sendBoardCard, withCard, altText,
   dayKey, hourIn, lastWeek, tzForState, quarterWord,
   buildPeople, tagOnlyMembers, salesByUser, countedLogs,
   crewBoardText, companyBoardText, mondayText, effective,

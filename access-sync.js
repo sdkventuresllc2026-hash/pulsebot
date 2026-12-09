@@ -129,60 +129,81 @@ async function reconcileOne(guild, userId, opts = {}) {
   return plan;
 }
 
-// ---------- "Selling" role (Danny 2026-12-09): #wins and #leaderboard for reps who sold or joined in the last 30 days ----------
-// Behind SELLING_ROLE_SYNC=1. Danny makes the role and the channel permissions; the bot only adds and removes the role.
-const SELLING_ROLE = 'Selling';
-const SELLING_DAYS = 30;
-const SELLING_PROTECTED = new Set(['Owner', 'Manager', 'Pulse', 'Bot']); // managers see the channels through Manager
+// ---------- Group board roles (Danny 2026-12-09): "Board ROS", "Board TDA", "Board QC" ----------
+// They open each group's #leaderboard and #wins. Replaces the Selling role. Behind BOARD_GROUPS_LIVE=1; the groups come
+// from BOARD_GROUPS (discord-boards.boardGroups) and BOARD_ROLE_EXTRA_IDS adds people by hand (DLO in Board QC).
+// Danny makes the roles and the channel permissions; the bot only adds and removes the roles.
+const { boardGroups, boardExtraIds, groupOfBoard } = require('./discord-boards');
+const BOARD_DAYS = 30;
+const BOARD_PROTECTED = new Set(['Owner', 'Pulse', 'Bot']); // managers are in now: they hold their group's role
+const BOARD_RANK = (b) => (b === 'hidden' ? 3 : String(b || '').startsWith('group:') ? 2 : b ? 1 : 0);
 const etDay = (d) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(d);
 const daysBetween = (a, b) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86_400_000);
 
 /**
- * Pure. members: [{ id, isBot, roleNames, outranksBot, hasSelling }]; roster from fetchAccessRoster; today = ET day.
- * Selling = a sale in the last 30 ET days, or joined (OS start day) in the last 30, Danny 2026-12-09. Day 30 is in.
- * Returns [{ id, action: 'add' | 'remove' }], or null when the read failed or the OS has no lastSale yet (change nothing).
+ * Pure. members: shapeOf() shapes; roster from fetchAccessRoster; today = ET day; groups from boardGroups();
+ * extra: role name → Set of Discord ids who always hold it.
+ * A person holds their group's role when they are in that group AND (a sale in the last 30 ET days OR joined in the
+ * last 30 OR they are a manager). Day 30 is in. One human, many records: a sale or start on any, their strongest board.
+ * Returns [{ id, role, action: 'add' | 'remove' }], or null when the read failed or the OS has no lastSale (change nothing).
  */
-function planSellingRole(members, roster, today) {
+function planBoardRoles(members, roster, today, groups, extra = new Map()) {
   if (!roster?.ok || !Array.isArray(roster.active) || !roster.active.length || roster.active.some((p) => !('lastSale' in p))) return null;
-  // One human, many records: a sale on any of them, or a start day (the earliest record's OS creation day) in the window.
   const keyOf = (p) => p.human || squash(p.name);
-  const start = new Map();
-  for (const p of roster.active) if (p.since && (!start.has(keyOf(p)) || p.since < start.get(keyOf(p)))) start.set(keyOf(p), p.since);
-  const recent = (day) => Boolean(day) && daysBetween(day, today) <= SELLING_DAYS;
-  const humans = new Set(roster.active.filter((p) => recent(p.lastSale) || recent(start.get(keyOf(p)))).map(keyOf));
-  const selling = new Set(roster.active.filter((p) => p.discordUserId && humans.has(keyOf(p))).map((p) => p.discordUserId));
+  const humans = new Map();
+  for (const p of roster.active) {
+    const h = humans.get(keyOf(p)) || humans.set(keyOf(p), { ids: new Set(), board: null, start: null, lastSale: null, manager: false }).get(keyOf(p));
+    if (p.discordUserId) h.ids.add(p.discordUserId);
+    if (BOARD_RANK(p.board) > BOARD_RANK(h.board)) h.board = p.board;
+    if (p.since && (!h.start || p.since < h.start)) h.start = p.since;
+    if (p.lastSale && (!h.lastSale || p.lastSale > h.lastSale)) h.lastSale = p.lastSale;
+    if (p.kind === 'manager') h.manager = true;
+  }
+  const recent = (day) => Boolean(day) && daysBetween(day, today) <= BOARD_DAYS;
+  const wanted = new Map(); // Discord id → role names
+  const want = (id, role) => (wanted.get(id) || wanted.set(id, new Set()).get(id)).add(role);
+  for (const h of humans.values()) {
+    const g = groupOfBoard(h.board, groups); // a hidden board is in no group
+    if (g && (h.manager || recent(h.lastSale) || recent(h.start))) for (const id of h.ids) want(id, g.role);
+  }
+  for (const [role, ids] of extra) if (groups.some((g) => g.role === role)) for (const id of ids) want(id, role);
   const out = [];
   for (const m of members) {
-    if (m.isBot || m.outranksBot || m.roleNames.some((r) => SELLING_PROTECTED.has(r))) continue;
-    const should = selling.has(m.id);
-    if (should && !m.hasSelling) out.push({ id: m.id, action: 'add' });
-    if (!should && m.hasSelling) out.push({ id: m.id, action: 'remove' });
-  }
-  return out;
-}
-
-/** Whole-server pass, part of the 15 minute access sync. Does nothing at all unless SELLING_ROLE_SYNC=1. */
-async function syncSellingRole(guild, { env = process.env, log = console.log, fetchImpl, now = new Date() } = {}) {
-  if (env.SELLING_ROLE_SYNC !== '1') return null;
-  const role = guild.roles.cache.find((r) => r.name === SELLING_ROLE);
-  if (!role) { log(`[selling] no "${SELLING_ROLE}" role in ${guild.name}, nothing done`); return null; }
-  const roster = await fetchAccessRoster(fetchImpl);
-  const members = await guild.members.fetch();
-  const botTop = guild.members.me.roles.highest.position;
-  const shapes = [...members.values()].map((m) => ({ ...shapeOf(m, botTop, null), hasSelling: m.roles.cache.has(role.id) }));
-  const plan = planSellingRole(shapes, roster, etDay(now));
-  if (!plan) { log(`[selling] OS roster unavailable or has no lastSale, nothing changed`); return null; }
-  const out = { added: 0, removed: 0 };
-  for (const { id, action } of plan) {
-    const member = members.get(id);
-    try {
-      if (action === 'add') { await member.roles.add(role, 'Selling: a sale or a start in the last 30 days'); out.added++; }
-      else { await member.roles.remove(role, 'Selling: no sale and no start in the last 30 days'); out.removed++; }
-    } catch (err) {
-      log(`[selling] ${member?.displayName || id}: ${err?.message || err}`);
+    if (m.isBot || m.outranksBot || m.roleNames.some((r) => BOARD_PROTECTED.has(r))) continue;
+    for (const role of new Set(groups.map((g) => g.role))) {
+      const should = Boolean(wanted.get(m.id)?.has(role)), has = m.roleNames.includes(role);
+      if (should && !has) out.push({ id: m.id, role, action: 'add' });
+      if (!should && has) out.push({ id: m.id, role, action: 'remove' });
     }
   }
   return out;
 }
 
-module.exports = { planMember, indexRoster, reconcileAccess, reconcileOne, squash, planSellingRole, syncSellingRole };
+/** Whole-server pass, part of the 15 minute access sync. Does nothing at all unless BOARD_GROUPS_LIVE=1. */
+async function syncBoardRoles(guild, { env = process.env, log = console.log, fetchImpl, now = new Date() } = {}) {
+  if (env.BOARD_GROUPS_LIVE !== '1') return null;
+  const all = boardGroups(env);
+  const roleOf = new Map(all.map((g) => [g.role, guild.roles.cache.find((r) => r.name === g.role)]));
+  const missing = [...roleOf].filter(([, r]) => !r).map(([n]) => n);
+  if (missing.length) log(`[board roles] no ${missing.map((n) => `"${n}"`).join(', ')} role in ${guild.name}; those groups skipped`);
+  const groups = all.filter((g) => roleOf.get(g.role));
+  if (!groups.length) return null;
+  const roster = await fetchAccessRoster(fetchImpl);
+  const members = await guild.members.fetch();
+  const botTop = guild.members.me.roles.highest.position;
+  const plan = planBoardRoles([...members.values()].map((m) => shapeOf(m, botTop, null)), roster, etDay(now), groups, boardExtraIds(env));
+  if (!plan) { log('[board roles] OS roster unavailable or has no lastSale, nothing changed'); return null; }
+  const out = { added: 0, removed: 0 };
+  for (const { id, role, action } of plan) {
+    const member = members.get(id);
+    try {
+      if (action === 'add') { await member.roles.add(roleOf.get(role), `${role}: in the group, and sold, joined or manages in the last 30 days`); out.added++; }
+      else { await member.roles.remove(roleOf.get(role), `${role}: not in the group, or no sale and no start in 30 days`); out.removed++; }
+    } catch (err) {
+      log(`[board roles] ${member?.displayName || id}: ${err?.message || err}`);
+    }
+  }
+  return out;
+}
+
+module.exports = { planMember, indexRoster, reconcileAccess, reconcileOne, squash, planBoardRoles, syncBoardRoles };

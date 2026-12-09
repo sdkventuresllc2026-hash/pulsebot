@@ -4044,16 +4044,18 @@ async function postCrewBoards(guild, snap, { only = '', pingIds = [] } = {}) {
   return n;
 }
 
-async function postCompanyBoards(guild, snap, { pingIds = [] } = {}) {
+// `live`: the scheduled posts. With BOARD_GROUPS_LIVE=1 they go to each group's own channel; by hand they stay in the test channel.
+async function postCompanyBoards(guild, snap, { pingIds = [], live = false } = {}) {
   let n = 0;
-  for (const post of boards.companyPosts(snap.people, boardsTodaySales(snap), snap.at)) {
+  for (const post of boards.companyPosts(live ? boards.withGroupBoards(snap.people) : snap.people, boardsTodaySales(snap), snap.at)) {
     const label = `company board for ${boards.groupLabel(post.board, snap.roster.active)} (would go in that group's #leaderboard)`;
-    if ((await boards.sendBoardCard(guild, { label, ...post }, fetchBoardCard, { pingIds })).sent) n++;
+    const channelId = live ? boards.liveChannelFor(post.board, 'leaderboard') : null;
+    if ((await boards.sendBoardCard(guild, { label, ...post }, fetchBoardCard, { pingIds, channelId })).sent) n++;
   }
   return n;
 }
 
-async function postMondayBoards(guild, snap, { pingIds = [] } = {}) {
+async function postMondayBoards(guild, snap, { pingIds = [], live = false } = {}) {
   const week = boards.lastWeek(boards.dayKey(snap.at));
   const doors = await fetchDoorsBetween(week.from, week.to);
   if (!doors.ok || !doors.syncedAt) {
@@ -4061,9 +4063,10 @@ async function postMondayBoards(guild, snap, { pingIds = [] } = {}) {
     return 0;
   }
   let n = 0;
-  for (const post of boards.mondayPosts(snap.people, doors.doors, boards.salesByUser(snap.logs, week.from, week.to), week)) {
+  for (const post of boards.mondayPosts(live ? boards.withGroupBoards(snap.people) : snap.people, doors.doors, boards.salesByUser(snap.logs, week.from, week.to), week)) {
     const label = `Monday most effective for ${boards.groupLabel(post.board, snap.roster.active)} (would go in that group's #leaderboard)`;
-    if ((await boards.sendBoardCard(guild, { label, ...post }, fetchBoardCard, { pingIds })).sent) n++;
+    const channelId = live ? boards.liveChannelFor(post.board, 'leaderboard') : null;
+    if ((await boards.sendBoardCard(guild, { label, ...post }, fetchBoardCard, { pingIds, channelId })).sent) n++;
   }
   return n;
 }
@@ -4097,11 +4100,11 @@ async function runWinsPass(guild) {
   const st = boards.loadState();
   const out = boards.winsPass({
     state: st.wins, today: fmtDateInTz(new Date(), getTimeZone()),
-    people: await boardsPeople(guild, roster.active, { fresh: false }), logs: approvedDealLogs(activeDealLogs(data)),
+    people: boards.withGroupBoards(await boardsPeople(guild, roster.active, { fresh: false })), logs: approvedDealLogs(activeDealLogs(data)),
   });
   boards.saveState({ ...boards.loadState(), wins: out.state }); // saved before posting: a failed send never posts twice
   for (const post of out.posts) {
-    await boards.sendBoardPost(guild, { label: `#wins moment for ${boards.groupLabel(post.board, roster.active)} (would go in that group's #wins)`, ...post })
+    await boards.sendBoardPost(guild, { label: `#wins moment for ${boards.groupLabel(post.board, roster.active)} (would go in that group's #wins)`, ...post }, { channelId: boards.liveChannelFor(post.board, 'wins') })
       .catch((err) => console.error(`[boards] wins: ${err?.message || err}`));
   }
 }
@@ -4197,8 +4200,8 @@ async function bootstrap() {
           const out = await accessSync.reconcileAccess(guild);
           await seatFromBlitzBoard(guild).catch((err) => console.error(`[seat] ${guild.name}: ${err?.message || err}`));
           await runWhoIsPass(guild).catch((err) => console.error(`[whois] ${guild.name}: ${err?.message || err}`));
-          const selling = await accessSync.syncSellingRole(guild).catch((err) => console.error(`[selling] ${guild.name}: ${err?.message || err}`));
-          if (selling) console.log(`[selling] ${guild.name}: +${selling.added} −${selling.removed}`);
+          const roles = await accessSync.syncBoardRoles(guild).catch((err) => console.error(`[board roles] ${guild.name}: ${err?.message || err}`));
+          if (roles) console.log(`[board roles] ${guild.name}: +${roles.added} −${roles.removed}`);
           if (!out) continue;
           console.log(`[access] ${guild.name}: +${out.granted} −${out.stripped} (linked ${out.linked}), ${out.skipped} unchanged`);
           if (out.lines.length) await notifyLog(guild, ['🔐 Access sync (org chart → Discord)', ...out.lines].join('\n'));
@@ -4349,13 +4352,13 @@ async function bootstrap() {
             continue;
           }
           if (once(`crew ${day}`)) await postCrewBoards(guild, boardsSnap);
-          if (minute >= 46 && once(`company ${day}`)) await postCompanyBoards(guild, boardsSnap);
+          if (minute >= 46 && once(`company ${day}`)) await postCompanyBoards(guild, boardsSnap, { live: true });
         }
       }
       if (weekday === 'Mon' && hour === 10 && once(`monday ${day}`)) {
         for (const guild of client.guilds.cache.values()) {
           const snap = await boardsSnapshot(guild);
-          if (snap.ok) await postMondayBoards(guild, snap);
+          if (snap.ok) await postMondayBoards(guild, snap, { live: true });
           else { console.error(`[boards] monday: ${snap.why}`); unmark(`monday ${day}`); } // retried next minute
         }
       }

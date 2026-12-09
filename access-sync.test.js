@@ -40,53 +40,102 @@ test('never touches bots, Owner/Manager holders, or anyone above the bot; unknow
   assert.equal(planMember(member({ id: '999', displayName: 'dboy1011' }), idx).reason, 'unknown to the OS');
 });
 
-// ---------- Selling role (Danny 2026-12-09) ----------
-const { planSellingRole, syncSellingRole } = require('./access-sync');
+// ---------- Group board roles (Danny 2026-12-09) ----------
+const { planBoardRoles, syncBoardRoles } = require('./access-sync');
+const { boardGroups, boardExtraIds } = require('./discord-boards');
 const TODAY = '2026-12-09';
-const sellRoster = { ok: true, active: [
-  { name: 'Recent Rep', kind: 'rep', discordUserId: 'r1', lastSale: '2026-12-07', since: '2026-01-05' },
-  { name: 'Day Thirty', kind: 'rep', discordUserId: 'd30', lastSale: '2026-11-09', since: '2026-01-05' },
-  { name: 'Day Thirtyone', kind: 'rep', discordUserId: 'd31', lastSale: '2026-11-08', since: '2026-01-05' },
-  { name: 'Never Sold', kind: 'rep', discordUserId: 'n0', lastSale: null, since: '2026-01-05' },
-  { name: 'Big Manager', kind: 'manager', discordUserId: 'mg', lastSale: '2026-12-08', since: '2026-01-05' },
-  { name: 'New Joiner', human: 'new joiner', kind: 'rep', discordUserId: 'j30', lastSale: null, since: '2026-11-09' },
-  { name: 'Old Joiner', human: 'old joiner', kind: 'rep', discordUserId: 'j31', lastSale: null, since: '2026-11-08' },
-  { name: 'Two Records', human: 'two records', kind: 'rep', discordUserId: null, lastSale: null, since: '2026-12-01' },
-  { name: 'Two Records', human: 'two records', kind: 'manager', discordUserId: 'tr', lastSale: null, since: '2025-06-01' },
+const ENV = {
+  BOARD_GROUPS: JSON.stringify({
+    QC: { role: 'Board QC', boards: ['group:josh'], leaderboard: 'qcL', wins: 'qcW' },
+    ROS: { role: 'Board ROS', boards: ['group:caleb,henry', 'all'], leaderboard: 'rosL', wins: 'rosW' },
+    TDA: { role: 'Board TDA', boards: ['group:don'], leaderboard: 'tdaL', wins: 'tdaW' },
+  }),
+  BOARD_ROLE_EXTRA_IDS: JSON.stringify({ 'Board QC': ['dlo'] }),
+};
+const GROUPS = boardGroups(ENV);
+const EXTRA = boardExtraIds(ENV);
+const row = (name, discordUserId, board, extra = {}) => ({ name, kind: 'rep', discordUserId, board, lastSale: null, since: '2026-01-05', ...extra });
+const boardRoster = { ok: true, active: [
+  row('Ros Seller', 'r1', 'group:caleb,henry', { lastSale: '2026-12-07' }),
+  row('Day Thirty', 'd30', 'group:caleb,henry', { lastSale: '2026-11-09' }),
+  row('Day Thirtyone', 'd31', 'group:caleb,henry', { lastSale: '2026-11-08' }),
+  row('Ros Quiet', 'rq', 'group:caleb,henry'),
+  row('New Joiner', 'j30', 'group:don', { since: '2026-11-09' }),
+  row('Old Joiner', 'j31', 'group:don', { since: '2026-11-08' }),
+  row('Qc Seller', 'q1', 'group:josh', { lastSale: '2026-12-08' }),
+  row("D'Angelo Simmons", 'dlo', 'group:caleb,henry', { kind: 'manager' }),
+  row('Josh Bingham', null, 'group:josh', { kind: 'rep', human: 'josh bingham' }),
+  row('Josh Bingham', 'josh', 'group:josh', { kind: 'manager', human: 'josh bingham' }),
+  row('Harsajan Gill', 'hg', 'all', { kind: 'manager' }),
+  row('Hidden Seller', 'hid', 'hidden', { lastSale: '2026-12-08' }),
 ] };
-const mem = (id, roles = ['Member'], hasSelling = false) => ({ id, isBot: false, roleNames: roles, outranksBot: false, hasSelling });
+const mem = (id, roles = ['Member']) => ({ id, isBot: false, roleNames: roles, outranksBot: false });
+const plan = (members, r = boardRoster) => planBoardRoles(members, r, TODAY, GROUPS, EXTRA);
 
-test('selling: a sale in the last 30 ET days gets it, day 30 in, day 31 out, no sale loses it', () => {
-  const plan = planSellingRole([mem('r1'), mem('d30'), mem('d31', ['Member', 'Selling'], true), mem('n0', ['Member', 'Selling'], true), mem('stranger', ['Member', 'Selling'], true)], sellRoster, TODAY);
-  assert.deepEqual(plan, [{ id: 'r1', action: 'add' }, { id: 'd30', action: 'add' }, { id: 'd31', action: 'remove' }, { id: 'n0', action: 'remove' }, { id: 'stranger', action: 'remove' }]);
-  assert.deepEqual(planSellingRole([mem('r1', ['Member', 'Selling'], true)], sellRoster, TODAY), [], 'already has it');
+test('board roles: each person gets only their own group\'s role; a hidden branch and strangers get none', () => {
+  assert.deepEqual(plan([mem('r1'), mem('q1'), mem('j30'), mem('hid'), mem('stranger', ['Member', 'Board ROS'])]), [
+    { id: 'r1', role: 'Board ROS', action: 'add' },
+    { id: 'q1', role: 'Board QC', action: 'add' },
+    { id: 'j30', role: 'Board TDA', action: 'add' },
+    { id: 'stranger', role: 'Board ROS', action: 'remove' },
+  ]);
+  assert.deepEqual(plan([mem('q1', ['Member', 'Board ROS'])]), [{ id: 'q1', role: 'Board QC', action: 'add' }, { id: 'q1', role: 'Board ROS', action: 'remove' }], 'QC never holds ROS');
+  assert.deepEqual(plan([mem('r1', ['Member', 'Board ROS'])]), [], 'already has it');
 });
 
-test('selling: Owner, Manager, Pulse and Bot holders and bots are never touched', () => {
-  const members = ['Owner', 'Manager', 'Pulse', 'Bot'].map((r) => mem('n0', ['Member', r, 'Selling'], true));
-  members.push(mem('mg', ['Manager']), { ...mem('d31', [], true), isBot: true }, { ...mem('d31', [], true), outranksBot: true });
-  assert.deepEqual(planSellingRole(members, sellRoster, TODAY), []);
+test('board roles: DLO holds Board QC from the extra ids setting and keeps Board ROS', () => {
+  assert.deepEqual(plan([mem('dlo', ['Member', 'Manager'])]), [{ id: 'dlo', role: 'Board QC', action: 'add' }, { id: 'dlo', role: 'Board ROS', action: 'add' }]);
+  assert.deepEqual(planBoardRoles([mem('dlo', ['Member', 'Manager', 'Board QC'])], boardRoster, TODAY, GROUPS, new Map()), [
+    { id: 'dlo', role: 'Board QC', action: 'remove' }, { id: 'dlo', role: 'Board ROS', action: 'add' },
+  ], 'without the setting he is ROS only');
 });
 
-test('selling: joined in the last 30 ET days also gets it (day 30 in, day 31 out), from the earliest record', () => {
-  const plan = planSellingRole([mem('j30'), mem('j31', ['Member', 'Selling'], true), mem('tr', ['Member', 'Selling'], true)], sellRoster, TODAY);
-  assert.deepEqual(plan, [{ id: 'j30', action: 'add' }, { id: 'j31', action: 'remove' }, { id: 'tr', action: 'remove' }]);
+test('board roles: a sale or a start in the last 30 ET days counts, day 30 in, day 31 out', () => {
+  assert.deepEqual(plan([mem('d30'), mem('d31', ['Member', 'Board ROS']), mem('rq', ['Member', 'Board ROS']), mem('j30'), mem('j31')]), [
+    { id: 'd30', role: 'Board ROS', action: 'add' },
+    { id: 'd31', role: 'Board ROS', action: 'remove' },
+    { id: 'rq', role: 'Board ROS', action: 'remove' },
+    { id: 'j30', role: 'Board TDA', action: 'add' },
+  ]);
 });
 
-test('selling: a failed read or an OS without lastSale changes nothing', () => {
-  const holders = [mem('n0', ['Member', 'Selling'], true)];
-  assert.equal(planSellingRole(holders, { ok: false, message: 'HTTP 500' }, TODAY), null);
-  assert.equal(planSellingRole(holders, { ok: true, active: [] }, TODAY), null);
-  assert.equal(planSellingRole(holders, { ok: true, active: [{ name: 'Old OS', kind: 'rep', discordUserId: 'n0' }] }, TODAY), null);
+test('board roles: managers get their group\'s role with no recent sale; "all" people join ROS; Owner, Pulse and bots untouched', () => {
+  assert.deepEqual(plan([mem('josh', ['Member', 'Manager']), mem('hg', ['Member', 'Manager'])]), [
+    { id: 'josh', role: 'Board QC', action: 'add' }, { id: 'hg', role: 'Board ROS', action: 'add' },
+  ]);
+  const members = ['Owner', 'Pulse', 'Bot'].map((r) => mem('rq', ['Member', r, 'Board ROS']));
+  members.push({ ...mem('r1'), isBot: true }, { ...mem('r1'), outranksBot: true });
+  assert.deepEqual(plan(members), []);
 });
 
-test('selling: flag off does nothing at all; a missing role logs one line and does nothing', async () => {
+test('board roles: a failed read or an OS without lastSale changes nothing', () => {
+  const holders = [mem('rq', ['Member', 'Board ROS'])];
+  assert.equal(plan(holders, { ok: false, message: 'HTTP 500' }), null);
+  assert.equal(plan(holders, { ok: true, active: [] }), null);
+  assert.equal(plan(holders, { ok: true, active: [{ name: 'Old OS', kind: 'rep', discordUserId: 'rq', board: 'all' }] }), null);
+});
+
+test('board roles: flag off does nothing at all; missing roles log one line; a failed read changes nothing', async () => {
   const touched = [];
   const guild = { name: 'FS', roles: { cache: { find: () => { touched.push('roles'); return null; } } }, members: { fetch: async () => { touched.push('members'); return new Map(); } } };
-  assert.equal(await syncSellingRole(guild, { env: {} }), null);
+  assert.equal(await syncBoardRoles(guild, { env: ENV }), null);
   assert.deepEqual(touched, []);
   const logs = [];
-  assert.equal(await syncSellingRole(guild, { env: { SELLING_ROLE_SYNC: '1' }, log: (l) => logs.push(l) }), null);
-  assert.deepEqual(touched, ['roles']);
+  assert.equal(await syncBoardRoles(guild, { env: { ...ENV, BOARD_GROUPS_LIVE: '1' }, log: (l) => logs.push(l) }), null);
+  assert.deepEqual(touched, ['roles', 'roles', 'roles']);
   assert.equal(logs.length, 1);
+  // Roles exist, the OS read fails: no member is touched.
+  const calls = [];
+  const live = { name: 'FS', roles: { cache: { find: (f) => [{ name: 'Board QC' }, { name: 'Board ROS' }, { name: 'Board TDA' }].find(f) } },
+    members: { me: { roles: { highest: { position: 9 } } }, fetch: async () => new Map([['rq', { id: 'rq', user: { username: 'rq', bot: false }, displayName: 'rq', roles: { cache: new Map([['x', { name: 'Board ROS' }]]), highest: { position: 1 }, add: async () => calls.push('add'), remove: async () => calls.push('remove') } }]]) } };
+  const failing = async () => ({ ok: false, status: 500, json: async () => ({}), text: async () => '' });
+  assert.equal(await syncBoardRoles(live, { env: { ...ENV, BOARD_GROUPS_LIVE: '1' }, log: () => {}, fetchImpl: failing }), null);
+  assert.deepEqual(calls, []);
+});
+
+test('board groups: bad JSON or bad entries mean no groups', () => {
+  assert.deepEqual(boardGroups({ BOARD_GROUPS: '{oops' }), []);
+  assert.deepEqual(boardGroups({ BOARD_GROUPS: '[1]' }), []);
+  assert.deepEqual(boardGroups({ BOARD_GROUPS: JSON.stringify({ X: { role: 'Board X' } }) }), []);
+  assert.equal(boardExtraIds({ BOARD_ROLE_EXTRA_IDS: 'nope' }).size, 0);
 });

@@ -40,6 +40,36 @@ test('guard: a hand fired post may ping only the person who fired it', async () 
   assert.deepEqual(g.sent[0].allowedMentions, { parse: [], users: ['danny'] });
 });
 
+// ---------- group channels (Danny 2026-12-09) ----------
+const GROUPS_JSON = JSON.stringify({
+  QC: { role: 'Board QC', boards: ['group:josh'], leaderboard: 'qcL', wins: 'qcW' },
+  ROS: { role: 'Board ROS', boards: ['group:caleb,henry', 'all'], leaderboard: 'rosL', wins: 'rosW' },
+});
+
+test('groups: flag off changes nothing, every post stays in the test channel', async () => {
+  const env = { BOARDS_TEST_CHANNEL_ID: 't', BOARD_GROUPS: GROUPS_JSON };
+  assert.equal(b.liveChannelFor('group:josh', 'leaderboard', env), null);
+  const people = [{ name: 'A', board: 'all' }];
+  assert.equal(b.withGroupBoards(people, env), people);
+  const g = fakeGuild(['t', 'qcL']);
+  assert.deepEqual(await b.sendBoardPost(g, { content: 'x' }, { env, channelId: 'qcL' }), { sent: false, reason: 'not a group channel' });
+  assert.equal(g.sent.length, 0);
+});
+
+test('groups: flag on posts each board to its own group channel, tags notify, no test label; other ids refused', async () => {
+  const env = { BOARDS_TEST_CHANNEL_ID: 't', BOARD_GROUPS: GROUPS_JSON, BOARD_GROUPS_LIVE: '1' };
+  assert.equal(b.liveChannelFor('group:josh', 'leaderboard', env), 'qcL');
+  assert.equal(b.liveChannelFor('all', 'wins', env), 'rosW', '"all" people join ROS');
+  assert.equal(b.liveChannelFor('group:don', 'wins', env), null, 'a group with no entry stays in the test channel');
+  assert.deepEqual(b.withGroupBoards([{ name: 'A', board: 'all' }, { name: 'B', board: 'group:josh' }], env).map((p) => p.board), ['group:caleb,henry', 'group:josh']);
+  const g = fakeGuild(['t', 'qcL', 'crew-chat']);
+  assert.equal((await b.sendBoardPost(g, { label: 'company', content: 'board', userIds: ['1', '2'] }, { env, channelId: 'qcL' })).sent, true);
+  assert.deepEqual(g.sent, [{ id: 'qcL', content: 'board', flags: g.sent[0].flags, allowedMentions: { parse: [], users: ['1', '2'] } }]);
+  assert.deepEqual(await b.sendBoardPost(g, { content: 'x' }, { env, channelId: 'crew-chat' }), { sent: false, reason: 'not a group channel' });
+  assert.deepEqual(await b.sendBoardPost(g, { content: 'x' }, { env: { ...env, BOARDS_TEST_CHANNEL_ID: '' }, channelId: 'qcL' }), { sent: false, reason: 'off' }, 'the test channel guard still has to be set');
+  assert.equal(g.sent.length, 1);
+});
+
 // ---------- crew board ----------
 const r = (name, doors, sales = 0, id = name[0] + name.length) => ({ name, discordId: id, doors, sales, inCanvass: true });
 
