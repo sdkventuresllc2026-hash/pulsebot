@@ -413,7 +413,7 @@ function winsPass({ state, today, people, logs }) {
       if (!b && was === 0 && osClear && once('first')) hit.push('first');
       if (!hit.length) continue;
       const lead = ORDER.find((m) => hit.includes(m));
-      const crew = p.crew || crewFallback.get(p.key) || '';
+      const crew = crewFallback.get(p.key) || p.crew || ''; // chat of today's latest sale first, same as master (Danny 12/10)
       const lines = [winsLine[lead](tagOf(p), c, crew, b)];
       if (lead !== 'pb' && hit.includes('pb')) lines.push(pbAddOn(b)); // threshold and best together: one post
       candidates.push({ board, lead, content: lines.join('\n'), userIds: p.discordId ? [p.discordId] : [] });
