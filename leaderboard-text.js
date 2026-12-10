@@ -32,6 +32,12 @@ function normalizedCommand(raw) {
 }
 
 const MARKET_DIRECT = {
+  // Danny 2026-12-10 calls these "market" and "market daily": make the words he uses work.
+  market: 'daily',
+  'market daily': 'daily',
+  'market today': 'daily',
+  'market week': 'weekly',
+  'market weekly': 'weekly',
   lb: 'daily',
   leaderboard: 'daily',
   daily: 'daily',

@@ -145,6 +145,8 @@ const {
   formatPhase3Leaderboard,
   formatPhase3Master,
   formatLeaderboard,
+  salesCardInput,
+  salesBoardMessage,
   resolveDateContext,
   asCard,
 } = require('./leaderboard-format');
@@ -158,7 +160,7 @@ const {
 } = require('./gamification-engine');
 const { postTfiberDiscordProof, postBlitzMove, postBlitzSeat, postRosterCheck, postBlitzLifecycle, kickCanvassSync } = require('./fiberSalesOsClient');
 const accessSync = require('./access-sync');
-const { replaceLiveBoard } = require('./live-board');
+const { replaceLiveBoard, boardFile } = require('./live-board');
 const blitzSeat = require('./blitz-seat');
 const doorBoard = require('./door-board');
 const boardScope = require('./board-scope');
@@ -899,6 +901,13 @@ function phase3Rows(logs) {
 
 /** Each person shows the town of the blitz card they're on, same as the crew boards (Danny 12/9: Henry posts in #clayton
  *  but is on Lexington). No card = the chat they posted in, as before. */
+/** Sales boards leave Danny off, the same rule as the door boards (boardsExclude): Owner role or the owner's name. */
+function withoutOwner(rows, guild) {
+  if (!guild) return rows;
+  const skip = boardsExclude(guild);
+  return rows.filter((r) => !skip({ discordUserId: r.userId, name: r.displayName || r.username || '' }));
+}
+
 function withBlitzTowns(rows, active) {
   const blitzOf = new Map((active || []).filter((r) => r.discordUserId && r.blitz).map((r) => [String(r.discordUserId), r.blitz]));
   return rows.map((row) => (blitzOf.has(String(row.userId)) ? { ...row, market: blitzOf.get(String(row.userId)) } : row));
@@ -933,19 +942,13 @@ async function handlePhase3Leaderboard(interaction, { timeframe, label }) {
   const logs = filterPhase3Timeframe(scopedLogs, timeframe, data);
   const market = marketForChannel(interaction.channel);
   const heading = market?.marketName || titleCaseBlitzName(currentBlitzName(interaction));
-  const hour = localHour(new Date(), getTimeZone());
+  const tz = boardsCrewTz(heading); // picture and text fallback use the crew's own clock
   const showQuarter = timeframe === 'daily';
 
-  await interaction.editReply({
-    content: '',
-    embeds: [asCard(formatPhase3Leaderboard({
-      title: `${heading} · ${label}`,
-      rows: phase3Rows(logs),
-      totalDeals: logs.length,
-      dateHeader: resolveDateContext(timeframe, new Date(), getTimeZone()),
-      quarterHeader: showQuarter ? formatQuarterHeader(hour) : null,
-    }))],
-  });
+  const board = { scope: 'market', period: timeframe, rows: withoutOwner(phase3Rows(logs), interaction.guild), total: logs.length, market: heading, tz, quarterLine: showQuarter ? formatQuarterHeader(localHour(new Date(), tz)) : null };
+  const png = await fetchBoardCard(salesCardInput(board)).catch(() => null);
+  const sent = await interaction.editReply({ content: '', ...salesBoardMessage(formatLeaderboard(board), png, boardFile(timeframe, 'market')) });
+  await replaceLiveBoard(interaction.channel, sent, client.user?.id, undefined, boardFile(timeframe, 'market')).catch(() => {});
 }
 
 async function handlePhase3Master(interaction, period = 'alltime') {
@@ -973,18 +976,12 @@ async function handlePhase3Master(interaction, period = 'alltime') {
   const hour = localHour(new Date(), getTimeZone());
   const showQuarter = timeframe === 'daily';
 
-  const sent = await interaction.editReply({
-    content: '',
-    embeds: [asCard(formatPhase3Master(
-      phase3Rows(logs),
-      logs.length,
-      phase3PeriodLabel(timeframe),
-      showQuarter ? formatQuarterHeader(hour) : null,
-      resolveDateContext(timeframe, new Date(), getTimeZone()),
-    ))],
-  });
+  const roster = await fetchAccessRoster().catch(() => null);
+  const board = { scope: 'master', period: timeframe, rows: withBlitzTowns(withoutOwner(phase3Rows(logs), interaction.guild), roster?.ok ? roster.active : []), total: logs.length };
+  const png = await fetchBoardCard(salesCardInput(board)).catch(() => null);
+  const sent = await interaction.editReply({ content: '', ...salesBoardMessage(formatLeaderboard(board), png, boardFile(timeframe, 'master')) });
   // Latest live board only (Danny 2026-12-09): the new today board replaces Pulse's previous one in this chat.
-  await replaceLiveBoard(interaction.channel, sent, client.user?.id).catch(() => {});
+  await replaceLiveBoard(interaction.channel, sent, client.user?.id, undefined, boardFile(timeframe, 'master')).catch(() => {});
 }
 
 async function handleQuarter(interaction) {
@@ -1058,14 +1055,8 @@ async function buildTextLeaderboardContent(channel, intent, data, viewer = {}) {
     const allLogs = await scopeLogsForViewer(approvedDealLogs(activeDealLogs(data)), viewer.id, viewer.member);
     const logs = filterPhase3Timeframe(allLogs, timeframe, data);
     const roster = await fetchAccessRoster().catch(() => null);
-    return formatLeaderboard({
-      scope: 'master',
-      period: timeframe,
-      rows: withBlitzTowns(phase3Rows(logs), roster?.ok ? roster.active : []),
-      total: logs.length,
-      dateContext: resolveDateContext(timeframe, new Date(), getTimeZone()),
-      quarterLine: timeframe === 'daily' ? formatQuarterHeader(localHour(new Date(), getTimeZone())) : null,
-    });
+    const board = { scope: 'master', period: timeframe, rows: withBlitzTowns(withoutOwner(phase3Rows(logs), channel?.guild), roster?.ok ? roster.active : []), total: logs.length };
+    return { text: formatLeaderboard(board), card: salesCardInput(board), file: boardFile(timeframe, 'master') };
   }
 
   if (intent.cmd === 'blitz') {
@@ -1078,15 +1069,10 @@ async function buildTextLeaderboardContent(channel, intent, data, viewer = {}) {
     const heading =
       market?.marketName ||
       titleCaseBlitzName(approvedBlitzNameForChannel(dealCh) || blitzFromChannelName(dealCh?.name));
-    return formatLeaderboard({
-      scope: 'market',
-      period: timeframe,
-      rows: phase3Rows(logs),
-      total: logs.length,
-      market: heading,
-      dateContext: resolveDateContext(timeframe, new Date(), getTimeZone()),
-      quarterLine: timeframe === 'daily' ? formatQuarterHeader(localHour(new Date(), getTimeZone())) : null,
-    });
+    const tz = boardsCrewTz(heading);
+    const board = { scope: 'market', period: timeframe, rows: withoutOwner(phase3Rows(logs), channel?.guild), total: logs.length, market: heading, tz,
+      quarterLine: timeframe === 'daily' ? formatQuarterHeader(localHour(new Date(), tz)) : null };
+    return { text: formatLeaderboard(board), card: salesCardInput(board), file: boardFile(timeframe, 'market') };
   }
 
   return null;
@@ -1193,20 +1179,20 @@ async function handleTextLeaderboard(message, intent) {
 
   try {
     const data = await readLeaderboard();
-    const content = await buildTextLeaderboardContent(dealChannel || message.channel, intent, data, { id: message.author.id, member: message.member });
-    if (!content) return;
-    const sent = await message.channel.send({ embeds: [asCard(content)], allowedMentions: { parse: [] } }).catch((err) => {
+    const built = await buildTextLeaderboardContent(dealChannel || message.channel, intent, data, { id: message.author.id, member: message.member });
+    if (!built) return;
+    const content = built.text;
+    message.channel.sendTyping?.().catch(() => {}); // the picture takes a second or two to draw
+    const png = await fetchBoardCard(built.card).catch(() => null); // null after 5 s or on any error: text card instead
+    const sent = await message.channel.send({ ...salesBoardMessage(content, png, built.file), allowedMentions: { parse: [] } }).catch((err) => {
       console.error('[Pulse] Text leaderboard send failed:', err.stack || err.message || err);
       return null;
     });
     if (!sent) return;
     await message.delete().catch(() => {});
-    await replaceLiveBoard(message.channel, sent, client.user?.id).catch(() => {}); // newest today board only (12/9)
-    const rows = content
-      .split('\n')
-      .filter((line) => /^\d+\. /.test(line))
-      .length;
-    const totalMatch = content.match(/^Total: (\d+) deal/m);
+    await replaceLiveBoard(message.channel, sent, client.user?.id, undefined, built.file).catch(() => {}); // newest board of each kind only
+    const rows = content.split('\n').filter((line) => /^\**\d+ /.test(line)).length;
+    const totalMatch = content.match(/^(\d+) sales? from/m);
     const market = intent.cmd === 'master' ? '__master__' : marketForChannel(dealChannel || message.channel)?.marketName || '__unmapped__';
     console.info(
       `[leaderboard] cmd=${resolvedCmd} market=${market} user=${message.author.username} channel=${message.channel?.id} ms=${Date.now() - started} rows=${rows} total=${totalMatch ? totalMatch[1] : 0}`,

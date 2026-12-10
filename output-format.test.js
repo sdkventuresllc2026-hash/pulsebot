@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { assertCleanOutput } = require('./message-format');
 const { formatQuarterStatus, formatQuarterHeader } = require('./day-quarters');
 const { buildPremiumDealConfirmation } = require('./premium-confirmation');
-const { formatLeaderboard, resolveDateContext, BOARD_LINK } = require('./leaderboard-format');
+const { formatLeaderboard, resolveDateContext, BOARD_LINK, salesCardInput, salesBoardMessage } = require('./leaderboard-format');
 
 const SAMPLE_ROWS = [
   { userId: '1', displayName: 'Henny Sells', total: 6, market: 'Virginia' },
@@ -26,103 +26,92 @@ test('formatQuarterHeader is one plain line', () => {
   assert.equal(formatQuarterHeader(10).split('\n').length, 1);
 });
 
-test('formatLeaderboard daily: one title line, quarter line, numbered list with bold top 3, one summary line', () => {
-  const out = formatLeaderboard({
-    scope: 'market',
-    period: 'daily',
-    rows: [...SAMPLE_ROWS, { userId: '4', displayName: 'Parker Call', total: 2 }],
-    total: 17,
-    market: 'Virginia',
-    dateContext: 'Today · Thursday, May 21',
-    quarterLine: '**Q3** · Extend the lead',
+const NOW = new Date('2026-12-09T23:12:00Z'); // Wed, Dec 9, 6:12 PM ET
+const lb = (o) => formatLeaderboard({ now: NOW, tz: 'America/New_York', ...o });
+
+test('formatLeaderboard daily (Danny 12/9): title says sales, date + quarter + as of, shared ranks, only the leader bold', () => {
+  const out = lb({
+    scope: 'market', period: 'daily', total: 12, market: 'Clayton', quarterLine: '**Q3** · Extend the lead',
+    rows: [{ displayName: 'Henry Sells', total: 5 }, { displayName: 'Jayden Clark', total: 2 }, { displayName: 'Kiaryn Crawford', total: 2 }, { displayName: 'Gabe Mcmurray', total: 2 }, { displayName: 'Levi Betley', total: 1 }],
   });
-  assert.equal(
-    out,
-    [
-      '🏆 **Virginia · Today**',
-      '**Q3** · Extend the lead',
-      '',
-      '1. **Henny Sells** · **6**',
-      '2. **Caleb Head** · **5**',
-      '3. **iQRexy** · **4**',
-      '4. Parker Call · 2',
-      '',
-      '**17 deals** · 4 reps · Henny Sells leads by 1',
-      BOARD_LINK,
-    ].join('\n'),
-  );
+  assert.equal(out, [
+    '**Clayton, sales today**',
+    'Wed, Dec 9. Q3, as of 6:12 PM',
+    '',
+    '**1 Henry Sells, 5**',
+    '2 Gabe Mcmurray, 2',
+    '2 Jayden Clark, 2',
+    '2 Kiaryn Crawford, 2',
+    '5 Levi Betley, 1',
+    '',
+    '12 sales from 5 reps',
+    BOARD_LINK,
+  ].join('\n'));
+  assert.doesNotMatch(out, /[·🏆—–]|deals|leads by|Extend/);
 });
 
-test('formatLeaderboard monthly drops "This Month" and names a tie', () => {
-  const out = formatLeaderboard({
-    scope: 'market',
-    period: 'monthly',
-    rows: [SAMPLE_ROWS[0], { ...SAMPLE_ROWS[1], total: 6 }, SAMPLE_ROWS[2]],
-    total: 16,
-    market: 'Virginia',
-    dateContext: 'This Month · October 2026',
-  });
-  assert.equal(out.split('\n')[0], '🏆 **Virginia · October 2026**');
-  assert.equal(out.split('\n')[1], '');
-  assert.match(out, /· Tied at the top: Henny Sells, Caleb Head$/m);
+test('formatLeaderboard week shows Monday to today, no quarter; a tie for first is all bold', () => {
+  const out = lb({ scope: 'market', period: 'weekly', total: 11, market: 'Virginia', quarterLine: '**Q3** · x', rows: [SAMPLE_ROWS[0], { ...SAMPLE_ROWS[1], total: 6 }] });
+  assert.equal(out.split('\n')[0], '**Virginia, sales this week**');
+  assert.equal(out.split('\n')[1], 'Mon, Dec 7 to Wed, Dec 9. As of 6:12 PM');
+  assert.match(out, /^\*\*1 Caleb Head, 6\*\*$/m);
+  assert.match(out, /^\*\*1 Henny Sells, 6\*\*$/m);
 });
 
-test('formatLeaderboard header is one line (no grey date: it indents on mobile)', () => {
-  const out = formatLeaderboard({ scope: 'market', period: 'weekly', rows: SAMPLE_ROWS, total: 15, market: 'Virginia', dateContext: 'This Week · May 18–24' });
-  assert.equal(out.split('\n')[0], '🏆 **Virginia · This Week**');
-  assert.equal(out.split('\n')[1], '');
-  const last = formatLeaderboard({ scope: 'master', period: 'lastmonth', rows: SAMPLE_ROWS, total: 15, dateContext: 'Last Month · September 2026' });
-  assert.equal(last.split('\n')[0], '🏆 **All Markets · September 2026**');
+test('formatLeaderboard closed periods have no as of; all time has no date', () => {
+  assert.equal(lb({ scope: 'market', period: 'yesterday', rows: SAMPLE_ROWS, total: 15, market: 'V' }).split('\n')[1], 'Tue, Dec 8');
+  assert.equal(lb({ scope: 'master', period: 'lastmonth', rows: SAMPLE_ROWS, total: 15 }).split('\n').slice(0, 2).join('|'), '**Sales last month**|November 2026');
+  assert.equal(lb({ scope: 'master', period: 'alltime', rows: SAMPLE_ROWS, total: 15 }).split('\n')[1], 'As of 6:12 PM ET');
 });
 
-test('formatLeaderboard all markets shows each market', () => {
-  const out = formatLeaderboard({ scope: 'master', period: 'alltime', rows: SAMPLE_ROWS, total: 15, dateContext: 'All-Time' });
-  assert.equal(out.split('\n')[0], '🏆 **All Markets · All Time**');
-  assert.match(out, /^2\. \*\*Caleb Head\*\* · \*\*5\*\* · Greenville$/m);
-  assert.match(out, /^\*\*15 deals\*\* · 3 reps · Henny Sells leads by 1$/m);
+test('formatLeaderboard master: town on each row, no quarter, top 10 then everyone else on Also lines', () => {
+  const rows = [
+    ...Array.from({ length: 6 }, (_, i) => ({ displayName: `Top ${i + 1}`, total: 10 - i, market: 'Cumming' })),
+    ...Array.from({ length: 6 }, (_, i) => ({ displayName: `Two ${i + 1}`, total: 2, market: 'Clayton' })),
+    ...Array.from({ length: 4 }, (_, i) => ({ displayName: `One ${i + 1}`, total: 1 })),
+  ];
+  const out = lb({ scope: 'master', period: 'daily', rows, total: 61, quarterLine: '**Q3** · x' });
+  assert.equal(out.split('\n')[0], '**Sales today, top 10**');
+  assert.equal(out.split('\n')[1], 'Wed, Dec 9. As of 6:12 PM ET');
+  assert.match(out, /^\*\*1 Top 1, Cumming, 10\*\*$/m);
+  assert.match(out, /^7 Two 1, Clayton, 2$/m, 'the 2 sale tie fits in 12 rows, so it stays as rows');
+  assert.match(out, /^Also on the board with 1 sale: One 1, One 2, One 3, One 4$/m);
+  assert.match(out, /^61 sales from 16 reps$/m);
+});
+
+test('formatLeaderboard: a tie at the cutoff that would pass 12 rows goes on one line, nobody hidden', () => {
+  const rows = [
+    ...Array.from({ length: 9 }, (_, i) => ({ displayName: `Top ${i + 1}`, total: 20 - i })),
+    ...Array.from({ length: 9 }, (_, i) => ({ displayName: `One ${i + 1}`, total: 1 })),
+  ];
+  const out = lb({ scope: 'market', period: 'daily', rows, total: 153, market: 'V' });
+  assert.match(out, /^9 Top 9, 12$/m);
+  assert.doesNotMatch(out, /^10 /m);
+  assert.match(out, /^Also on the board with 1 sale: One 1, One 2, One 3, One 4, One 5, One 6, One 7, One 8, One 9$/m);
 });
 
 test('formatLeaderboard renders empty state', () => {
-  const out = formatLeaderboard({ scope: 'market', period: 'weekly', rows: [], total: 0, market: 'Greenville', dateContext: 'This Week · May 18–24' });
-  assert.equal(out, ['🏆 **Greenville · This Week**', '', 'No deals logged yet.', '', '**0 deals**', BOARD_LINK].join('\n'));
+  const out = lb({ scope: 'market', period: 'daily', rows: [], total: 0, market: 'Greenville' });
+  assert.equal(out, ['**Greenville, sales today**', 'Wed, Dec 9. As of 6:12 PM', '', 'No sales logged yet today.', '', BOARD_LINK].join('\n'));
 });
 
-test('formatLeaderboard escapes and trims long names, numbers after the podium', () => {
-  const rows = Array.from({ length: 12 }, (_, i) => ({
-    displayName: i === 0 ? 'Very_Long_*Rep*_Name_With_Extra' : `Rep ${i + 1}`,
-    total: 12 - i,
-  }));
-  const out = formatLeaderboard({ scope: 'market', period: 'daily', rows, total: 78, market: 'Evansville', dateContext: 'Today' });
-  assert.match(out, /^1\. \*\*Very\\_Long\\_\\\*Rep\\\*\\_Name\\_Wit…\*\* · \*\*12\*\*$/m);
-  assert.match(out, /^10\. Rep 10 · 3$/m);
-  assert.doesNotMatch(out, /And \d+ more/);
+test('formatLeaderboard escapes and trims long names', () => {
+  const out = lb({ scope: 'market', period: 'daily', rows: [{ displayName: 'Very_Long_*Rep*_Name_With_Extra', total: 12 }], total: 12, market: 'E' });
+  assert.match(out, /^\*\*1 Very\\_Long\\_\\\*Rep\\\*\\_Name\\_Wit…, 12\*\*$/m);
 });
 
-test('formatLeaderboard applies soft cap with overflow note past 50 rows', () => {
-  const rows = Array.from({ length: 55 }, (_, i) => ({ displayName: `Rep ${i + 1}`, total: 55 - i }));
-  const out = formatLeaderboard({ scope: 'market', period: 'alltime', rows, total: 100, market: 'Virginia' });
-  assert.match(out, /^50\. Rep 50 /m);
-  assert.doesNotMatch(out, /Rep 51/);
-  assert.match(out, /^-# And 5 more$/m);
+test('formatLeaderboard stays under the Discord 2000-char limit with 80 reps', () => {
+  const rows = Array.from({ length: 80 }, (_, i) => ({ displayName: `Representative Longname ${i + 1}`, total: 1 + (i % 3), market: 'Some Longer Market Name' }));
+  const out = lb({ scope: 'master', period: 'alltime', rows, total: 160 });
   assert.ok(out.length <= 1900, `too long: ${out.length}`);
-});
-
-test('formatLeaderboard stays under the Discord 2000-char limit with long names', () => {
-  const rows = Array.from({ length: 50 }, (_, i) => ({
-    displayName: `Representative Longname ${i + 1}`,
-    total: 50 - i,
-    market: 'Some Longer Market Name',
-  }));
-  const out = formatLeaderboard({ scope: 'master', period: 'alltime', rows, total: 1275 });
-  assert.ok(out.length <= 1900, `too long: ${out.length}`);
-  assert.match(out, /And \d+ more/);
-  assert.match(out, /^\*\*1275 deals\*\* · 50 reps/m);
+  assert.match(out, /^And \d+ more on fibersales\.co$/m);
+  assert.match(out, /^159 sales from 80 reps$/m);
 });
 
 test('formatLeaderboard shows the fibersales.co name for a linked Discord user', () => {
   require('./real-names').setFromRoster([{ discordUserId: '3', name: 'rex ranck' }]);
-  const out = formatLeaderboard({ scope: 'market', period: 'daily', rows: SAMPLE_ROWS, total: 15, market: 'Virginia', dateContext: 'Today' });
-  assert.match(out, /^3\. \*\*Rex Ranck\*\* · \*\*4\*\*$/m);
+  const out = lb({ scope: 'market', period: 'daily', rows: SAMPLE_ROWS, total: 15, market: 'Virginia' });
+  assert.match(out, /^3 Rex Ranck, 4$/m);
   require('./real-names').setFromRoster([{ discordUserId: 'none', name: 'x' }]);
 });
 
@@ -164,3 +153,26 @@ test('buildPremiumDealConfirmation no extra blank lines', () => {
 function countLines(text) {
   return text.split('\n').filter((l) => l.trim()).length;
 }
+
+test('salesCardInput: crew today has the quarter; master has towns and no quarter; closed periods have no as of', () => {
+  const c = salesCardInput({ scope: 'market', period: 'daily', market: 'Clayton', total: 12, rows: [{ displayName: 'Henry Sells', total: 5, market: 'X' }], now: NOW, tz: 'America/New_York' });
+  assert.deepEqual(c, { kind: 'sales', strip: 'Clayton, Wed, Dec 9', title: 'Sales today', asOf: '6:12 PM', q: { word: 'Q3', done: 2, live: 2 }, town: false, rows: [{ name: 'Henry Sells', sales: 5 }], total: 12 });
+  const m = salesCardInput({ scope: 'master', period: 'weekly', total: 3, rows: [{ displayName: 'Ben Edwards', total: 3, market: 'Cumming' }], now: NOW, tz: 'America/New_York' });
+  assert.equal(m.strip, 'Dec 7 to Dec 9');
+  assert.equal(m.q, undefined);
+  assert.deepEqual(m.rows, [{ name: 'Ben Edwards', sales: 3, crew: 'Cumming' }]);
+  assert.equal(salesCardInput({ scope: 'master', period: 'lastweek', total: 0, rows: [], now: NOW, tz: 'America/New_York' }).asOf, undefined);
+});
+
+test('salesBoardMessage: picture when it drew, text card when it did not', () => {
+  assert.ok(salesBoardMessage('**T**\nbody', null).embeds);
+  const pic = salesBoardMessage('**T**\n[Full board on fibersales.co](https://x)', Buffer.from('png'), 'sales-today-all.png');
+  assert.equal(pic.files[0].name, 'sales-today-all.png');
+  assert.equal(pic.files[0].description, 'T\nFull board on fibersales.co');
+  assert.equal(pic.embeds, undefined);
+});
+
+test('sales card: before noon is Pregame with every bar dim, like the rest of Pulse', () => {
+  const morning = new Date('2026-12-09T16:40:00Z'); // 11:40 AM ET
+  assert.deepEqual(salesCardInput({ scope: 'market', period: 'daily', rows: [], total: 0, market: 'Clayton', now: morning, tz: 'America/New_York' }).q, { word: 'Pregame', done: 0 });
+});

@@ -162,78 +162,150 @@ function resolveDateContext(period, now = new Date(), tz = process.env.TZ || DEF
   return 'All-Time';
 }
 
-const BOARD_LINK = '[Full board with photos and knocks on fibersales.co](https://www.fibersales.co/leaderboard)';
+const BOARD_LINK = '[Full board on fibersales.co](https://www.fibersales.co/leaderboard)';
 const MAX_CONTENT = 1900; // Discord hard cap is 2000 chars per message
+const TOP = 10; // ranks shown as rows
+const MAX_ROWS = 12; // a tie at the cutoff that would pass this goes on one "Also" line instead
 
-/** "Jadin Kent leads by 28" / "Tied at the top: A, B" / null when nothing to say. */
-function leaderLine(rows) {
-  if (rows.length < 2) return null;
-  const top = dealCount(rows[0]);
-  if (!top) return null;
-  const leaders = rows.filter((r) => dealCount(r) === top);
-  if (leaders.length > 1) {
-    const names = leaders.slice(0, 3).map(displayRepName).join(', ');
-    const extra = leaders.length > 3 ? ` +${leaders.length - 3}` : '';
-    return `Tied at the top: ${names}${extra}`;
-  }
-  return `${displayRepName(rows[0])} leads by ${top - dealCount(rows[1])}`;
+const WHEN = { daily: 'today', yesterday: 'yesterday', weekly: 'this week', lastweek: 'last week', monthly: 'this month', lastmonth: 'last month', alltime: 'all time' };
+const LIVE_PERIODS = new Set(['daily', 'weekly', 'monthly', 'alltime']); // closed periods need no "as of"
+
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const shortDay = (ymd, tz) => new Intl.DateTimeFormat('en-US', { timeZone: tz, weekday: 'short', month: 'short', day: 'numeric' }).format(dateFromYmdNoonUtc(ymd));
+
+/** "Wed, Dec 9" / "Mon, Dec 7 to Wed, Dec 9" / "December 2026" / null for all time. */
+function dateLine(period, now, tz) {
+  const today = ymdInTz(now, tz);
+  const monday = addDaysYmd(today, -((weekdayIndex(dateFromYmdNoonUtc(today), tz) + 6) % 7));
+  const range = (a, b) => (a === b ? shortDay(a, tz) : `${shortDay(a, tz)} to ${shortDay(b, tz)}`);
+  if (period === 'daily') return shortDay(today, tz);
+  if (period === 'yesterday') return shortDay(addDaysYmd(today, -1), tz);
+  if (period === 'weekly') return range(monday, today);
+  if (period === 'lastweek') return range(addDaysYmd(monday, -7), addDaysYmd(monday, -1));
+  if (period === 'monthly') return monthLabel(now, tz, 0);
+  if (period === 'lastmonth') return monthLabel(now, tz, -1);
+  return null;
+}
+
+/** Shared ranks (1, 2, 2, 2, 5), ties sorted by name. */
+function rankRows(rows) {
+  const sorted = rows.map((row) => ({ row, n: dealCount(row), name: displayRepName(row) }))
+    .sort((a, b) => b.n - a.n || a.name.localeCompare(b.name));
+  return sorted.map((r) => ({ ...r, rank: 1 + sorted.filter((o) => o.n > r.n).length }));
 }
 
 /**
- * Owner 2026-10-16: plain numbered list, real names, one total line. No medals, bars or taglines
- * (quarterLine is accepted for old callers and ignored).
+ * Danny 2026-12-09 (scored against the Discord standard): title says what is counted, a date and "as of" line,
+ * shared ranks for ties, only the leader bold, "sales" not "deals", no emoji or middle dots, no push words or
+ * "leads by". Top 10 rows; a tie at the cutoff and everyone below go on "Also on the board" lines, nobody hidden.
  *
- *   **Michigan · This Month · October 2026**
+ *   Clayton, sales today
+ *   Wed, Dec 9. Q3, as of 6:12 PM ET
  *
- *   1. Jadin Kent · 94
- *   2. Jacob Arnold · 66
+ *   **1 Henry Sells, 5**
+ *   2 Gabe Mcmurray, 2
  *
- *   Total: 240 deals · 13 reps
- *   Jadin Kent leads by 28
+ *   12 sales from 5 reps
+ *   [Full board on fibersales.co](...)
  */
-function formatLeaderboard({ scope, period, rows, total, market, dateContext, quarterLine }) {
+function formatLeaderboard({ scope, period, rows, total, market, quarterLine, now = new Date(), tz = process.env.TZ || DEFAULT_TZ }) {
   const isMaster = scope === 'master';
-  const name = isMaster ? 'All Markets' : market || 'Unknown Market';
-  // Owner 2026-10-16 (checked on iPhone): one bold title line, plus the quarter on daily boards.
-  // No grey date or quote bar: Discord mobile adds space and indents around those blocks.
-  // "Today · Friday, October 16" -> "Today"; "This Month · October 2026" -> "October 2026".
-  const [when, ...rest] = String(dateContext || resolveDateContext(period)).split(' · ');
-  const title = (/Month$/.test(when) && rest.length ? rest.join(' · ') : when).replace('All-Time', 'All Time');
-  const SOFT_CAP = 50;
-  const allRows = Array.isArray(rows) ? rows : [];
-  const safeRows = allRows.slice(0, SOFT_CAP);
-  const header = [`🏆 **${name} · ${title}**`];
-  if (quarterLine) header.push(quarterLine);
+  const when = WHEN[period] || 'all time';
+  const ranked = rankRows(Array.isArray(rows) ? rows : []);
 
-  // Medals + bold name and count for the top three, plain numbered list below.
-  const rowLine = (row, index) => {
-    // Owner 2026-10-16, checked in real Discord: every row is a native numbered list (it right-aligns
-    // the numbers and lines up every name at any length); the top three stand out by bold. Medals in
-    // front could not line up with the list on boards under 10 reps.
-    const who = index < 3 ? `${rankLabel(index)} **${displayRepName(row)}**` : `${rankLabel(index)} ${displayRepName(row)}`;
-    const fields = [who, index < 3 ? `**${dealCount(row)}**` : String(dealCount(row))];
-    if (isMaster) fields.push(row.market || 'Unassigned');
-    return fields.join(' · ');
+  let shown = ranked.filter((r) => r.rank <= TOP);
+  if (shown.length > MAX_ROWS) {
+    const cut = shown[shown.length - 1].rank;
+    const before = shown.filter((r) => r.rank < cut);
+    if (cut > 1) shown = before.length >= 3 ? before : shown.slice(0, TOP);
+  }
+  const rest = ranked.slice(shown.length);
+
+  const title = isMaster ? `Sales ${when}${rest.length ? `, top ${TOP}` : ''}` : `${market || 'Unknown Market'}, sales ${when}`;
+  const asOf = LIVE_PERIODS.has(period)
+    ? `as of ${new Intl.DateTimeFormat('en-US', { timeZone: tz, hour: 'numeric', minute: '2-digit' }).format(now)}${isMaster ? ' ET' : ''}`
+    : '';
+  const quarter = !isMaster && period === 'daily' && quarterLine ? String(quarterLine).replace(/\*/g, '').split(' · ')[0] : '';
+  const date = dateLine(period, now, tz);
+  const tail = [quarter, asOf].filter(Boolean).join(', ');
+  const sub = date ? `${date}${tail ? `. ${tail[0].toUpperCase()}${tail.slice(1)}` : ''}` : tail ? `${tail[0].toUpperCase()}${tail.slice(1)}` : '';
+
+  const rowLine = (r) => {
+    const town = isMaster && r.row.market && r.row.market !== 'Unassigned' ? `, ${escapeMarkdown(r.row.market)}` : '';
+    const line = `${r.rank} ${r.name}${town}, ${r.n}`;
+    return r.rank === 1 ? `**${line}**` : line;
   };
+  const groups = [];
+  for (const r of rest) {
+    if (!groups.length || groups[groups.length - 1].n !== r.n) groups.push({ n: r.n, names: [] });
+    groups[groups.length - 1].names.push(r.name);
+  }
 
-  const reps = allRows.length ? ` · ${allRows.length} rep${allRows.length === 1 ? '' : 's'}` : '';
-  const leader = leaderLine(safeRows);
-  // Owner 2026-11-12: reps screenshot this board instead of opening the site, so every board points to the
-  // fibersales.co one (faces, every rep, live).
-  const footer = [`**${total} deal${total === 1 ? '' : 's'}**${reps}${leader ? ` · ${leader}` : ''}`, BOARD_LINK];
-
-  // ponytail: shrink rows until under Discord's limit; the overflow note absorbs what's cut.
-  let shown = safeRows.length;
+  const sum = ranked.reduce((n, r) => n + r.n, 0); // the rows shown, so a filtered row (Danny) never inflates the total
+  const footer = sum ? [plural(sum, 'sale') + ` from ${plural(ranked.length, 'rep')}`] : [];
+  // shortcut: names drop off the end of the "Also" lines until the card fits Discord's limit.
+  let budget = rest.length;
   let out;
   do {
-    const body = shown ? safeRows.slice(0, shown).map(rowLine) : ['No deals logged yet.'];
-    const overflow = allRows.length - shown;
-    // After the blank line: a plain line right under the list would be folded into its last item.
-    const more = overflow > 0 ? [`-# And ${overflow} more`] : [];
-    out = [...header, '', ...body, '', ...more, ...footer].join('\n').replace(/[ \t]+$/gm, '');
-    shown -= 1;
-  } while (out.length > MAX_CONTENT && shown > 0);
+    let left = budget;
+    const kept = groups.map((g) => {
+      const names = g.names.slice(0, Math.max(0, left));
+      left -= names.length;
+      return names.length ? `${plural(g.n, 'sale')}: ${names.join(', ')}` : null;
+    }).filter(Boolean);
+    // One group reads as one line; several get one "Also on the board" label above them.
+    const also = kept.length === 1 ? [`Also on the board with ${kept[0]}`] : kept.length ? ['Also on the board', ...kept] : [];
+    if (budget < rest.length) also.push(`And ${rest.length - Math.max(0, budget)} more on fibersales.co`);
+    const body = shown.length ? shown.map(rowLine) : [`No sales logged ${period === 'daily' ? 'yet today' : 'yet'}.`];
+    const link = period === 'weekly' ? BOARD_LINK.replace('/leaderboard)', '/leaderboard?range=week)') : BOARD_LINK;
+    out = [`**${title}**`, ...(sub ? [sub] : []), '', ...body, ...(also.length ? ['', ...also] : []), '', ...footer, link].join('\n');
+    budget -= 5;
+  } while (out.length > MAX_CONTENT && budget > 0);
   return out;
+}
+
+/**
+ * Danny 2026-12-10: the market and master boards post as the designed picture card (OS /api/internal/discord/card,
+ * kind "sales"), drawn like the door count card. Same inputs as formatLeaderboard, which stays as the text fallback.
+ */
+const ZONE = { 'America/New_York': 'ET', 'America/Detroit': 'ET', 'America/Chicago': 'CT', 'America/Denver': 'MT', 'America/Phoenix': 'MT', 'America/Los_Angeles': 'PT' };
+const SHORT_RANGE = (a, b, tz) => {
+  const md = (ymd) => new Intl.DateTimeFormat('en-US', { timeZone: tz, month: 'short', day: 'numeric' }).format(dateFromYmdNoonUtc(ymd));
+  return a === b ? md(a) : `${md(a)} to ${md(b)}`;
+};
+function salesCardInput({ scope, period, rows, total, market, now = new Date(), tz = process.env.TZ || DEFAULT_TZ }) {
+  const isMaster = scope === 'master';
+  const today = ymdInTz(now, tz);
+  const monday = addDaysYmd(today, -((weekdayIndex(dateFromYmdNoonUtc(today), tz) + 6) % 7));
+  const when = period === 'daily' ? shortDay(today, tz)
+    : period === 'yesterday' ? shortDay(addDaysYmd(today, -1), tz)
+    : period === 'weekly' ? SHORT_RANGE(monday, today, tz)
+    : period === 'lastweek' ? SHORT_RANGE(addDaysYmd(monday, -7), addDaysYmd(monday, -1), tz)
+    : period === 'monthly' ? monthLabel(now, tz, 0)
+    : period === 'lastmonth' ? monthLabel(now, tz, -1)
+    : 'All time';
+  const word = WHEN[period] || 'all time';
+  const hour = Number(new Intl.DateTimeFormat('en-US', { timeZone: tz, hour: 'numeric', hourCycle: 'h23' }).format(now));
+  const qWord = hour >= 21 ? 'Final' : hour >= 20 ? 'Q4' : hour >= 17 ? 'Q3' : hour >= 15 ? 'Q2' : hour >= 12 ? 'Q1' : 'Pregame'; // same as day-quarters
+  const n = Number(qWord.slice(1));
+  return {
+    kind: 'sales',
+    strip: isMaster ? when : `${market || 'Your crew'}, ${when}`,
+    title: word === 'all time' ? 'Sales, all time' : `Sales ${word}`,
+    ...(LIVE_PERIODS.has(period) ? { asOf: `${new Intl.DateTimeFormat('en-US', { timeZone: tz, hour: 'numeric', minute: '2-digit' }).format(now)}${isMaster ? ` ${ZONE[tz] || 'ET'}` : ''}` } : {}),
+    ...(!isMaster && period === 'daily' ? { q: qWord === 'Final' ? { word: qWord } : qWord === 'Pregame' ? { word: qWord, done: 0 } : { word: qWord, done: n - 1, live: n - 1 } } : {}),
+    town: isMaster,
+    rows: (rows || []).map((r) => ({ name: String(realName(r.userId, r.displayName || r.username || 'Unknown Rep')).replace(/[^\p{L}\p{M}\p{N}\s'.-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 80) || 'Unknown Rep', sales: dealCount(r), ...(isMaster && r.market ? { crew: String(r.market).slice(0, 60) } : {}) })),
+    total: Number(total) || 0,
+  };
+}
+
+/** Picture reply when the card draws, else the text card. Alt text = the text board, for screen readers and search. */
+function salesBoardMessage(text, png, fileName = 'sales.png') {
+  if (!png) return { embeds: [asCard(text)] };
+  const alt = String(text).replace(/\*\*/g, '').replace(/\[(.+?)\]\(.+?\)/g, '$1').slice(0, 1000);
+  const url = /weekly/.test(fileName) ? 'https://www.fibersales.co/leaderboard?range=week' : 'https://www.fibersales.co/leaderboard';
+  return { content: `-# [Full board on fibersales.co](<${url}>)`, files: [{ attachment: png, name: fileName, description: alt }] };
 }
 
 /** fibersales.co signature gold (--primary in the app's globals.css). */
@@ -303,4 +375,6 @@ module.exports = {
   formatPhase3Leaderboard,
   formatPhase3Master,
   asCard,
+  salesCardInput,
+  salesBoardMessage,
 };
