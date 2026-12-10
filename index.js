@@ -205,6 +205,7 @@ async function boardSyncPlan(guild, roster) {
   const plan = boardSync.planBoardSync(state);
   // The card id is saved on the chat's market the first time its exact name matches, so a later card rename is found.
   for (const l of plan.links) updateMarket(l.marketId, { boardCardId: l.blitzId });
+  for (const c of plan.carriers) { updateMarket(c.marketId, { isp: c.isp }); console.log(`[board-sync] ${c.marketId} carrier set to ${c.isp} from its blitz card`); }
   return plan;
 }
 
@@ -223,7 +224,7 @@ async function boardSyncBefore(guild, roster) {
   for (const c of plan.creates) {
     try {
       const marketId = c.marketId || boardSync.uniqueMarketId(c.name, new Set(listMarkets().map((m) => m.marketId)));
-      const { ch } = await openBlitzChat(guild, { marketName: c.name, marketId, by: 'blitz board' });
+      const { ch } = await openBlitzChat(guild, { marketName: c.name, marketId, isp: c.isp, by: 'blitz board' });
       updateMarket(marketId, { boardCardId: c.cardId });
       done.creates.push({ ...c, chat: ch.name });
     } catch (err) { done.failed.push(`Could not open #${c.chat}: ${err.message || err}`); }
@@ -4353,6 +4354,14 @@ async function bootstrap() {
           }
           if (once(`crew ${day}`)) await postCrewBoards(guild, boardsSnap);
           if (minute >= 46 && once(`company ${day}`)) await postCompanyBoards(guild, boardsSnap, { live: true });
+        }
+      }
+      if (hour === 21 && minute >= 50 && boardsSnap && boards.dayKey(boardsSnap.at) === day && once(`proof gaps ${day}`)) {
+        const cardIsp = new Map((boardsSnap.roster.blitzes || []).map((c) => [String(c.id), c.isp || null]));
+        const chats = listMarkets().filter((m) => m.active !== false).map((m) => ({ name: m.marketName, channelIds: m.channelIds, isp: m.isp, cardIsp: cardIsp.get(String(m.boardCardId || '')) || null }));
+        const gaps = boardSync.proofGaps(boardsSnap.logs, chats, fmtDateInTz(boardsSnap.at, getTimeZone()), boards.logDay);
+        for (const guild of client.guilds.cache.values()) {
+          for (const g of gaps) await notifyLog(guild, `⚠️ ${g.chat}: ${g.deals} deals today and not one screenshot reached the app. Check that chat's carrier.`);
         }
       }
       if (weekday === 'Mon' && hour === 10 && once(`monday ${day}`)) {

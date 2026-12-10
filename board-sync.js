@@ -30,7 +30,7 @@ function uniqueMarketId(name, takenIds) {
  *             the card but not linked yet).
  */
 function planBoardSync({ cards, markets = [], chatMembers = {}, exemptIds = new Set(), managerIds = new Set(), linkedIds = null }) {
-  const plan = { renames: [], creates: [], removes: [], adds: [], links: [] };
+  const plan = { renames: [], creates: [], removes: [], adds: [], links: [], carriers: [] };
   if (!Array.isArray(cards)) return plan;
   const activeIds = new Set(cards.map((c) => c.id));
   const claimed = new Set();
@@ -52,7 +52,10 @@ function planBoardSync({ cards, markets = [], chatMembers = {}, exemptIds = new 
     const marketId = market?.marketId || null;
     const chat = market?.chat || slug(card.name);
 
-    if (!market || !market.chat) plan.creates.push({ cardId: card.id, name: card.name, marketId, chat });
+    // The card's carrier fills a chat that has none, so Pulse checks T-Fiber screenshots there (Danny 12/9: #lexington
+    // and #clayton never sent one to the app). Fill only: a carrier set by hand is never overwritten.
+    if (market && card.isp && !market.isp) plan.carriers.push({ marketId, isp: card.isp });
+    if (!market || !market.chat) plan.creates.push({ cardId: card.id, name: card.name, marketId, chat, ...(card.isp ? { isp: card.isp } : {}) });
     else if (byId && market.marketName !== card.name) {
       const taken = markets.some((m) => m.marketId !== marketId && String(m.marketName || '').trim().toLowerCase() === String(card.name).trim().toLowerCase());
       const prefix = (market.chat.match(/^[^a-z0-9]*/i) || [''])[0]; // the rename keeps the chat's emoji
@@ -119,7 +122,7 @@ async function gatherBoardState(guild, roster, { botId, managerRoleId, isExempt 
   const chatMembers = {};
   for (const m of listMarkets()) {
     const channels = (m.channelIds || []).map((id) => guild.channels.cache.get(id)).filter(Boolean);
-    markets.push({ marketId: m.marketId, marketName: m.marketName, blitzId: m.boardCardId || null, chat: channels[0]?.name || null });
+    markets.push({ marketId: m.marketId, marketName: m.marketName, isp: m.isp || null, blitzId: m.boardCardId || null, chat: channels[0]?.name || null });
     // Who can see it: the record (reps + managers), the market role, and anyone given the channel by hand.
     const ids = new Set([...(m.repUserIds || []), ...(m.managerUserIds || [])].map(String));
     if (m.roleId) guild.roles.cache.get(m.roleId)?.members?.forEach((mem) => ids.add(mem.id));
@@ -129,7 +132,7 @@ async function gatherBoardState(guild, roster, { botId, managerRoleId, isExempt 
     chatMembers[m.marketId] = [...ids].filter((id) => here.has(id));
   }
   const cards = Array.isArray(roster.blitzes)
-    ? roster.blitzes.map((c) => ({ id: String(c.id), name: String(c.name), members: (c.members || []).map(String).filter((id) => here.has(id)) }))
+    ? roster.blitzes.map((c) => ({ id: String(c.id), name: String(c.name), isp: c.isp ? String(c.isp) : null, members: (c.members || []).map(String).filter((id) => here.has(id)) }))
     : null;
   return { cards, markets, chatMembers, exemptIds, managerIds, linkedIds };
 }
@@ -142,4 +145,21 @@ function cardSeatText(res, cardName) {
   return `⚠ Could not put them on the ${cardName} card (${res.reason || res.message || 'unknown'}). Add them on fibersales.co or the bot takes them back out.`;
 }
 
-module.exports = { cardSeatText, planBoardSync, formatBoardSync, gatherBoardState, uniqueMarketId, slug };
+const TFIBER = /t[-\s]?fiber|t[-\s]?mobile|\btmo\b/i;
+const NOT_IN_APP = new Set(['NEEDS_SCREENSHOT', 'UNLINKED_USER', 'NEEDS_REVIEW', 'EXPIRED', 'WAIVED']);
+/** Nightly check (Danny 12/9, "how can this not be caught"): a T-Fiber chat (its card or its market says so) that logged
+ *  2+ deals today with not one screenshot reaching the app. #lexington and #clayton went 3 days like that unseen.
+ *  chats: [{ name, channelIds, isp, cardIsp }]. dayOf(log) = the log's day key. Returns [{ chat, deals }]. */
+function proofGaps(logs, chats, day, dayOf) {
+  const out = [];
+  for (const c of chats) {
+    if (!TFIBER.test(c.cardIsp || '') && !TFIBER.test(c.isp || '')) continue;
+    const ids = new Set((c.channelIds || []).map(String));
+    const deals = (logs || []).filter((l) => !l.removed && ids.has(String(l.channelId)) && dayOf(l) === day);
+    const reached = deals.some((l) => l.tfiberOsOrderId || (l.tfiberProofStatus && !NOT_IN_APP.has(l.tfiberProofStatus)));
+    if (deals.length >= 2 && !reached) out.push({ chat: c.name, deals: deals.length });
+  }
+  return out;
+}
+
+module.exports = { proofGaps, cardSeatText, planBoardSync, formatBoardSync, gatherBoardState, uniqueMarketId, slug };

@@ -77,7 +77,7 @@ test('a rep moved to another card leaves the old chat and joins the new one', ()
 
 test('no blitzes field (old OS) = empty plan', () => {
   const plan = planBoardSync({ cards: undefined, markets: [market('a', 'A')], chatMembers: { a: ['x'] } });
-  assert.deepEqual(plan, { renames: [], creates: [], removes: [], adds: [], links: [] });
+  assert.deepEqual(plan, { renames: [], creates: [], removes: [], adds: [], links: [], carriers: [] });
   assert.equal(formatBoardSync(plan), '');
 });
 
@@ -128,4 +128,33 @@ test('cardSeatText: what /market add says about the card', () => {
   assert.equal(cardSeatText({ ok: true, already: true }, 'Clayton'), 'Already on the Clayton card.');
   assert.match(cardSeatText({ ok: true, added: false, reason: 'not linked to an active person' }, 'Clayton'), /^⚠ Could not put them on the Clayton card \(not linked to an active person\)\. Add them on fibersales\.co/);
   assert.match(cardSeatText({ ok: false, message: 'HTTP 500' }, 'Clayton'), /\(HTTP 500\)/);
+});
+
+test('proofGaps flags a T-Fiber chat whose deals never reached the app', () => {
+  const { proofGaps } = require('./board-sync');
+  const dayOf = (l) => l.date;
+  const chats = [
+    { name: 'Lexington', channelIds: ['1'], isp: null, cardIsp: 'T-Fiber' },
+    { name: 'Cumming', channelIds: ['2'], isp: 'T-Fiber', cardIsp: 'T-Fiber' },
+    { name: 'Ohio', channelIds: ['3'], isp: 'Kinetic', cardIsp: 'Kinetic' },
+  ];
+  const logs = [
+    { channelId: '1', date: '2026-12-09' }, { channelId: '1', date: '2026-12-09' },
+    { channelId: '2', date: '2026-12-09' }, { channelId: '2', date: '2026-12-09', tfiberProofStatus: 'ORDER_CREATED' },
+    { channelId: '3', date: '2026-12-09' }, { channelId: '3', date: '2026-12-09' },
+    { channelId: '1', date: '2026-12-08' },
+  ];
+  assert.deepEqual(proofGaps(logs, chats, '2026-12-09', dayOf), [{ chat: 'Lexington', deals: 2 }]);
+  // One deal is not enough to flag; a removed deal does not count.
+  assert.deepEqual(proofGaps([{ channelId: '1', date: '2026-12-09' }, { channelId: '1', date: '2026-12-09', removed: true }], chats, '2026-12-09', dayOf), []);
+});
+
+test('planBoardSync fills a missing carrier from the card and never overwrites one', () => {
+  const { planBoardSync } = require('./board-sync');
+  const plan = planBoardSync({
+    cards: [{ id: 'a', name: 'Lexington', isp: 'T-Fiber', members: [] }, { id: 'b', name: 'Ohio', isp: 'T-Fiber', members: [] }],
+    markets: [{ marketId: 'lexington', marketName: 'Lexington', isp: null, blitzId: 'a', chat: 'lexington' }, { marketId: 'ohio', marketName: 'Ohio', isp: 'Kinetic', blitzId: 'b', chat: 'ohio' }],
+    chatMembers: {}, exemptIds: new Set(), managerIds: new Set(), linkedIds: new Set(),
+  });
+  assert.deepEqual(plan.carriers, [{ marketId: 'lexington', isp: 'T-Fiber' }]);
 });

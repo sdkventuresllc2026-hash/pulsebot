@@ -453,7 +453,7 @@ function saveState(s) {
   try { fs.writeFileSync(`${STATE_FILE()}.tmp`, JSON.stringify(s)); fs.renameSync(`${STATE_FILE()}.tmp`, STATE_FILE()); } catch (err) { console.error('[boards] state save failed:', err.message || err); }
 }
 
-module.exports = {
+module.exports = { logDay,
   ET, LINK, WELCOME_TEXT,
   boardsTestChannelId, sendBoardPost, boardGroups, boardExtraIds, groupOfBoard, groupsLive, liveChannelFor, withGroupBoards, sendBoardCard, withCard, altText,
   dayKey, hourIn, lastWeek, tzForState, quarterWord,
