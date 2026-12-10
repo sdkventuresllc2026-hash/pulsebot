@@ -4288,6 +4288,7 @@ async function bootstrap() {
       const et = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/New_York' }));
       const day = et.toISOString().slice(0, 10);
       if (et.getHours() !== 20 || et.getMinutes() < 30 || lastDoorBoardDay === day) return;
+      if (boards.groupsLive()) return; // the 8:30 PM crew picture board replaces this text board (Danny 12/9)
       const roster = await fetchAccessRoster();
       if (!roster.ok) { console.error(`[doors] roster: ${roster.message || roster.status}`); return; } // retried in 5 min
       lastDoorBoardDay = day;
@@ -4337,10 +4338,12 @@ async function bootstrap() {
     setInterval(() => runHousingNudges().catch((err) => console.error('[housing-nudge]', err?.message || err)), 5 * 60 * 1000).unref?.();
     setInterval(() => runBlitzLifecycle('tick').catch((err) => console.error('[lifecycle]', err?.message || err)), 5 * 60 * 1000).unref?.();
     // Discord boards v1, TEST ONLY (boards.sendBoardPost). Nothing runs unless BOARDS_TEST_CHANNEL_ID is set.
-    // ET times from the standard: Canvass sync 9:25 PM, one snapshot 9:31 PM, crew boards 9:45 PM, company 9:46 PM,
+    // ET times: crew boards 8:30 PM (Danny 12/9, snapshot 8:25 after the 8:10 sync), Canvass sync 9:25 PM, snapshot 9:31 PM,
+    // company 9:46 PM,
     // Monday most effective 10:00 AM. Posted once marks are saved in boards-state.json; the snapshot is in memory
     // (after a restart the boards read fresh counts at post time).
     let boardsSnap = null;
+    let crewSnap = null;
     const runBoardsTick = async () => {
       if (!boards.boardsTestChannelId()) return; // real channels stay off until Danny approves
       const now = new Date();
@@ -4366,14 +4369,28 @@ async function bootstrap() {
         const snap = guild ? await boardsSnapshot(guild) : null;
         if (snap?.ok) boardsSnap = snap; else console.error(`[boards] snapshot: ${snap?.why || 'no guild'}`); // retried next minute
       }
-      if (hour === 21 && minute >= 45 && boardsSnap && boards.dayKey(boardsSnap.at) === day) {
+      // Crew boards at 8:30 PM (Danny 12/9), from the 8:10 PM Canvass sync, replacing the 8:30 text door board.
+      if (hour === 20 && minute >= 25 && (!crewSnap || boards.dayKey(crewSnap.at) !== day)) {
+        const guild = client.guilds.cache.first();
+        const snap = guild ? await boardsSnapshot(guild) : null;
+        if (snap?.ok) crewSnap = snap; else console.error(`[boards] crew snapshot: ${snap?.why || 'no guild'}`); // retried next minute
+      }
+      if (hour === 20 && minute >= 30 && crewSnap && boards.dayKey(crewSnap.at) === day) {
         for (const guild of client.guilds.cache.values()) {
-          if (!boardsSnap.fresh) {
-            if (once(`stale ${day}`)) await boards.sendBoardPost(guild, { content: 'No boards tonight: the Canvass counts did not update this evening.' });
+          if (!crewSnap.fresh) {
+            if (once(`stale crew ${day}`)) await boards.sendBoardPost(guild, { content: 'No crew boards tonight: the Canvass counts did not update this evening.' });
             continue;
           }
-          if (once(`crew ${day}`)) await postCrewBoards(guild, boardsSnap, { live: true });
-          if (minute >= 46 && once(`company ${day}`)) await postCompanyBoards(guild, boardsSnap, { live: true });
+          if (once(`crew ${day}`)) await postCrewBoards(guild, crewSnap, { live: true });
+        }
+      }
+      if (hour === 21 && minute >= 46 && boardsSnap && boards.dayKey(boardsSnap.at) === day) {
+        for (const guild of client.guilds.cache.values()) {
+          if (!boardsSnap.fresh) {
+            if (once(`stale ${day}`)) await boards.sendBoardPost(guild, { content: 'No company boards tonight: the Canvass counts did not update this evening.' });
+            continue;
+          }
+          if (once(`company ${day}`)) await postCompanyBoards(guild, boardsSnap, { live: true });
         }
       }
       if (hour === 21 && minute >= 50 && boardsSnap && boards.dayKey(boardsSnap.at) === day && once(`proof gaps ${day}`)) {
