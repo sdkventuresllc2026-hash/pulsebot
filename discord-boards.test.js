@@ -380,3 +380,12 @@ test('crew board: a sale with 0 doors is never in the tag line (1.4)', () => {
     { name: 'Cy Zero', discordId: '3', doors: 0, sales: 1, inCanvass: true }] });
   assert.equal(out.content.split('\n')[0], "Tonight's top 2: <@1> <@2>");
 });
+
+test('crew boards: their own crew chat only when groups are live; flag off keeps them in the test channel', async () => {
+  const off = { BOARDS_TEST_CHANNEL_ID: 't', BOARD_GROUPS: GROUPS_JSON };
+  const on = { ...off, BOARD_GROUPS_LIVE: '1' };
+  const g = fakeGuild(['t', 'crew-chat']);
+  assert.deepEqual(await b.sendBoardPost(g, { content: 'x' }, { env: off, channelId: 'crew-chat', crewChat: true }), { sent: false, reason: 'not a group channel' });
+  assert.equal((await b.sendBoardPost(g, { label: 'crew', content: 'crew board', userIds: ['1'] }, { env: on, channelId: 'crew-chat', crewChat: true })).sent, true);
+  assert.deepEqual(g.sent.map((m) => m.id), ['crew-chat'], 'no test label in the crew chat');
+});

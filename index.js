@@ -897,6 +897,13 @@ function phase3Rows(logs) {
   );
 }
 
+/** Each person shows the town of the blitz card they're on, same as the crew boards (Danny 12/9: Henry posts in #clayton
+ *  but is on Lexington). No card = the chat they posted in, as before. */
+function withBlitzTowns(rows, active) {
+  const blitzOf = new Map((active || []).filter((r) => r.discordUserId && r.blitz).map((r) => [String(r.discordUserId), r.blitz]));
+  return rows.map((row) => (blitzOf.has(String(row.userId)) ? { ...row, market: blitzOf.get(String(row.userId)) } : row));
+}
+
 function withCompetitionRanks(rows) {
   let previousTotal = null;
   let previousRank = 0;
@@ -1050,10 +1057,11 @@ async function buildTextLeaderboardContent(channel, intent, data, viewer = {}) {
     const timeframe = period === 'week' ? 'weekly' : period;
     const allLogs = await scopeLogsForViewer(approvedDealLogs(activeDealLogs(data)), viewer.id, viewer.member);
     const logs = filterPhase3Timeframe(allLogs, timeframe, data);
+    const roster = await fetchAccessRoster().catch(() => null);
     return formatLeaderboard({
       scope: 'master',
       period: timeframe,
-      rows: phase3Rows(logs),
+      rows: withBlitzTowns(phase3Rows(logs), roster?.ok ? roster.active : []),
       total: logs.length,
       dateContext: resolveDateContext(timeframe, new Date(), getTimeZone()),
       quarterLine: timeframe === 'daily' ? formatQuarterHeader(localHour(new Date(), getTimeZone())) : null,
@@ -4036,11 +4044,23 @@ async function boardsSnapshot(guild) {
 
 const boardsTodaySales = (snap) => boards.salesByUser(snap.logs, fmtDateInTz(snap.at, getTimeZone()));
 
-async function postCrewBoards(guild, snap, { only = '', pingIds = [] } = {}) {
+/** The chat that follows the crew's blitz card (card = chat, saved as boardCardId); else an exact market name match. */
+function crewChatId(crew, cards) {
+  const ids = new Set((cards || []).filter((c) => c.name === crew).map((c) => String(c.id)));
+  const market = listMarkets().find((m) => m.boardCardId && ids.has(String(m.boardCardId)));
+  if (market) return (market.channelIds || [])[0] || null;
+  const found = resolveMarket(crew);
+  return found && found.matchedBy !== 'fuzzy' ? (found.market.channelIds || [])[0] || null : null;
+}
+
+// `live`: the 9:45 PM post goes in each crew's own chat once BOARD_GROUPS_LIVE=1 (Danny 12/9); by hand it stays in the test channel.
+async function postCrewBoards(guild, snap, { only = '', pingIds = [], live = false } = {}) {
   let n = 0;
   for (const post of boards.crewPosts(snap.people, boardsTodaySales(snap), snap.at, boardsCrewTz)) {
     if (only && post.crew.toLowerCase() !== only.toLowerCase()) continue;
-    if ((await boards.sendBoardCard(guild, { label: `crew board for ${post.crew} (would go in that crew chat)`, ...post }, fetchBoardCard, { pingIds })).sent) n++;
+    const channelId = live && boards.groupsLive() ? crewChatId(post.crew, snap.roster.blitzes) : null;
+    if (live && boards.groupsLive() && !channelId) console.error(`[boards] crew board for ${post.crew}: no chat found, sent to the test channel`);
+    if ((await boards.sendBoardCard(guild, { label: `crew board for ${post.crew} (would go in that crew chat)`, ...post }, fetchBoardCard, { pingIds, channelId, crewChat: Boolean(channelId) })).sent) n++;
   }
   return n;
 }
@@ -4352,7 +4372,7 @@ async function bootstrap() {
             if (once(`stale ${day}`)) await boards.sendBoardPost(guild, { content: 'No boards tonight: the Canvass counts did not update this evening.' });
             continue;
           }
-          if (once(`crew ${day}`)) await postCrewBoards(guild, boardsSnap);
+          if (once(`crew ${day}`)) await postCrewBoards(guild, boardsSnap, { live: true });
           if (minute >= 46 && once(`company ${day}`)) await postCompanyBoards(guild, boardsSnap, { live: true });
         }
       }

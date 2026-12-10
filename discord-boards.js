@@ -65,11 +65,12 @@ function withGroupBoards(people, env = process.env) {
  *  `pingIds`: the only people a post may notify (the staff member who fired it by hand). Scheduled test posts ping nobody.
  *  `channelId` (live groups only): a group's own #leaderboard or #wins from BOARD_GROUPS. Any other id is refused. There the
  *  post carries no test label and notifies the people it tags (STANDARD 1.4). */
-async function sendBoardPost(guild, { label = '', content, userIds = [], components, files } = {}, { pingIds = [], env = process.env, channelId = null } = {}) {
+async function sendBoardPost(guild, { label = '', content, userIds = [], components, files } = {}, { pingIds = [], env = process.env, channelId = null, crewChat = false } = {}) {
   const testId = boardsTestChannelId(env);
   if (!testId || !content) return { sent: false, reason: testId ? 'empty' : 'off' };
   const live = Boolean(channelId);
-  if (live && !(groupsLive(env) && boardGroups(env).some((g) => g.leaderboard === channelId || g.wins === channelId))) return { sent: false, reason: 'not a group channel' };
+  // A crew board may go to its own crew chat (Danny 12/9); anything else live goes only to a group channel.
+  if (live && !(groupsLive(env) && (crewChat || boardGroups(env).some((g) => g.leaderboard === channelId || g.wins === channelId)))) return { sent: false, reason: 'not a group channel' };
   const id = live ? channelId : testId;
   const ch = guild.channels.cache.get(id) || (await guild.channels.fetch(id).catch(() => null));
   if (!ch || !ch.isTextBased?.()) return { sent: false, reason: live ? 'no such group channel in this server' : 'no test channel in this server' };
