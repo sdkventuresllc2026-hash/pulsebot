@@ -189,7 +189,8 @@ async function syncBoardRoles(guild, { env = process.env, log = console.log, fet
   const groups = all.filter((g) => roleOf.get(g.role));
   if (!groups.length) return null;
   const roster = await fetchAccessRoster(fetchImpl);
-  const members = await guild.members.fetch();
+  // The access pass just loaded every member; a second full fetch within 30 s is rate limited by Discord (12/10).
+  const members = guild.members.cache?.size >= (guild.memberCount || Infinity) ? guild.members.cache : await guild.members.fetch();
   const botTop = guild.members.me.roles.highest.position;
   const plan = planBoardRoles([...members.values()].map((m) => shapeOf(m, botTop, null)), roster, etDay(now), groups, boardExtraIds(env));
   if (!plan) { log('[board roles] OS roster unavailable or has no lastSale, nothing changed'); return null; }

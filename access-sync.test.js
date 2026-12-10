@@ -139,3 +139,12 @@ test('board groups: bad JSON or bad entries mean no groups', () => {
   assert.deepEqual(boardGroups({ BOARD_GROUPS: JSON.stringify({ X: { role: 'Board X' } }) }), []);
   assert.equal(boardExtraIds({ BOARD_ROLE_EXTRA_IDS: 'nope' }).size, 0);
 });
+
+test('board roles: reuse the member list the access pass already loaded (no second fetch, Discord rate limit 12/10)', async () => {
+  let fetched = 0;
+  const cache = new Map([['a', { id: 'a', user: { username: 'a', bot: false }, displayName: 'a', roles: { cache: new Map(), highest: { position: 1 } } }]]);
+  const guild = { name: 'FS', memberCount: 1, roles: { cache: { find: () => ({ name: 'Board ROS' }) } },
+    members: { cache, me: { roles: { highest: { position: 9 } } }, fetch: async () => { fetched++; return new Map(); } } };
+  await syncBoardRoles(guild, { env: { ...ENV, BOARD_GROUPS_LIVE: '1' }, log: () => {}, fetchImpl: async () => ({ ok: false, status: 500, json: async () => ({}) }) }).catch(() => {});
+  assert.equal(fetched, 0);
+});
