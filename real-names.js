@@ -6,10 +6,10 @@
 const SELLING_PROFILE = /\s*[—–-]\s*selling profile\s*$|\s*\(selling profile\)\s*$/i;
 let names = new Map();
 
-/** "darren bledsoe" -> "Darren Bledsoe"; names already capitalized are left as typed. */
+/** "Andrew moody" -> "Andrew Moody" (Danny 12/10): every word starts with a capital; the rest stays as typed (McInnis). */
 function tidy(name) {
   const n = String(name || '').replace(SELLING_PROFILE, '').replace(/\s+/g, ' ').trim();
-  return n === n.toLowerCase() ? n.replace(/\b[a-z]/g, (c) => c.toUpperCase()) : n;
+  return n.replace(/(^|[\s'-])(\p{Ll})/gu, (m, a, c) => a + c.toUpperCase());
 }
 
 function setFromRoster(people) {
@@ -19,7 +19,7 @@ function setFromRoster(people) {
 }
 
 function realName(userId, fallback) {
-  return (userId && names.get(String(userId))) || fallback;
+  return (userId && names.get(String(userId))) || (fallback ? tidy(fallback) : fallback);
 }
 
 module.exports = { setFromRoster, realName, tidy };
