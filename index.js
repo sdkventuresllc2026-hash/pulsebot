@@ -887,6 +887,7 @@ function phase3Rows(logs) {
     const marketName = inferMarketIdentityForLog(log).marketName || 'Unassigned';
     row.marketCounts[marketName] = (row.marketCounts[marketName] || 0) + 1;
     row.market = Object.entries(row.marketCounts).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0] || marketName;
+    if (marketName !== 'Unassigned' && String(log.timestamp || '').localeCompare(String(row.latestAt || '')) >= 0) { row.latestAt = log.timestamp || ''; row.latestMarket = marketName; }
     row.displayName = log.displayName || row.displayName;
     row.username = log.username || row.username;
   }
@@ -899,8 +900,6 @@ function phase3Rows(logs) {
   );
 }
 
-/** Each person shows the town of the blitz card they're on, same as the crew boards (Danny 12/9: Henry posts in #clayton
- *  but is on Lexington). No card = the chat they posted in, as before. */
 /** Sales boards leave Danny off, the same rule as the door boards (boardsExclude): Owner role or the owner's name. */
 function withoutOwner(rows, guild) {
   if (!guild) return rows;
@@ -908,9 +907,12 @@ function withoutOwner(rows, guild) {
   return rows.filter((r) => !skip({ discordUserId: r.userId, name: r.displayName || r.username || '' }));
 }
 
+/** Each person shows the town of the chat of their latest sale (Danny 12/10: Henry sells in Clayton but is also on the
+ *  Lexington card). No known chat = the blitz card they're on, else the chat count as before. */
 function withBlitzTowns(rows, active) {
   const blitzOf = new Map((active || []).filter((r) => r.discordUserId && r.blitz).map((r) => [String(r.discordUserId), r.blitz]));
-  return rows.map((row) => (blitzOf.has(String(row.userId)) ? { ...row, market: blitzOf.get(String(row.userId)) } : row));
+  return rows.map((row) => (row.latestMarket ? { ...row, market: row.latestMarket }
+    : blitzOf.has(String(row.userId)) ? { ...row, market: blitzOf.get(String(row.userId)) } : row));
 }
 
 function withCompetitionRanks(rows) {
