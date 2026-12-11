@@ -191,6 +191,7 @@ async function seatFromBlitzBoard(guild) {
     const done = board && BOARD_SYNC_MODE === 'live' ? await boardSyncBefore(guild, roster) : null;
     const out = await seatAfterBoard(guild, roster);
     if (board) await boardSyncAfter(guild, roster, done);
+    if (board && BOARD_SYNC_MODE === 'live') await syncCrewTopics(guild).catch((err) => console.error(`[topic] ${err?.message || err}`));
     return out;
   } finally {
     if (board) boardSyncBusy = false;
@@ -515,7 +516,7 @@ function channelNeedsTfiberProofContext(channel, marketIdentity = null, blitzNam
   });
 }
 
-function rememberTfiberChannelScreenshot(message, channel) {
+function rememberTfiberChannelScreenshot(message, channel, { onUnclaimed = null } = {}) {
   const attachments = extractDiscordAttachments(message).filter((att) => att.isScreenshot);
   if (!attachments.length) return null;
   return tfiberChannelProofBuffer.remember({
@@ -525,7 +526,7 @@ function rememberTfiberChannelScreenshot(message, channel) {
     createdTimestamp: message.createdTimestamp,
     content: message.content || '',
     attachments,
-  });
+  }, { onUnclaimed });
 }
 
 /**
@@ -1137,7 +1138,7 @@ async function handleTextCommand(message, intent) {
         actorName: message.member?.displayName || message.author.username,
         details: { removedLogId: removed.id, removedSpeed: removed.correctedSpeed || removed.speed, removedTimestamp: removed.timestamp, channelId: removed.channelId || null, via: 'text' },
       });
-      return reply(`↩️ **Undone** — removed your last log · ${SPEED_DISPLAY[removed.correctedSpeed || removed.speed] || removed.speed}`);
+      return reply(`Removed your last deal, ${SPEED_DISPLAY[removed.correctedSpeed || removed.speed] || removed.speed}.`);
     }
   } catch (err) {
     console.error('[Pulse] Text command failed:', err.message || err);
@@ -1728,6 +1729,7 @@ async function handleTfiberProofChannelUpload(message, channel) {
       nowMs: message.createdTimestamp || Date.now(),
       maxAgeMs: TFIBER_PENDING_ADOPT_WINDOW_MS,
       replyToMessageId: await repliedRepMessageId(message, channel),
+      channelId: channel.id,
     }).pending;
   }
   if (!pending) {
@@ -1777,7 +1779,9 @@ async function handleTfiberProofChannelUpload(message, channel) {
  *    fill the order, fix the original deal post, ✅ on the screenshot;
  *  - a TMO order Discord has never seen → a NEW deal, logged like typing the speed: the speed is read
  *    off the screenshot, else the rep taps it (1 Gig / 2 Gig / 300 Mbps);
- *  - no TMO id readable → the rest of their latest deal (last 6 hours), or nothing.
+ *  - no TMO id readable → a reply goes onto the deal it answers; a bare screenshot waits 2 minutes for its speed
+ *    (Danny 12/11, Isaac Greene #cumming: it had been glued onto his earlier sale 5 s before his "1g"), and only
+ *    if no speed claims it does it fill the rest of their latest deal (last 6 hours), or nothing.
  */
 async function handleUnclaimedScreenshot({ message, channel, hasScreenshot, tmoOrderId, enrichedPayload }) {
   if (!enrichedPayload && hasScreenshot) {
@@ -1790,8 +1794,15 @@ async function handleUnclaimedScreenshot({ message, channel, hasScreenshot, tmoO
   };
   if (!tmoOrderId) {
     if (!hasScreenshot || !enrichedPayload?.extracted) return false;
-    const det = await postOrderDetails({ discordUserId: message.author.id, currentMessageId: message.id, extracted: enrichedPayload.extracted, asOf: message.createdAt?.toISOString?.() });
-    return det?.found && det.sourceMessageId ? fixPost(det) : false;
+    const replyToMessageId = await repliedRepMessageId(message, channel);
+    const fill = async () => {
+      const det = await postOrderDetails({ discordUserId: message.author.id, currentMessageId: message.id, replyToMessageId, extracted: enrichedPayload.extracted, asOf: message.createdAt?.toISOString?.() });
+      return det?.found && det.sourceMessageId ? fixPost(det) : false;
+    };
+    if (replyToMessageId) return fill();
+    // Held: a speed typed in the next 2 minutes takes this screenshot (proofMessageForTfiberLog), else fill() runs.
+    // 'held' still lets "smelly 1g" with a screenshot get the missed deal reply, as before.
+    return rememberTfiberChannelScreenshot(message, channel, { onUnclaimed: () => fill().catch(() => false) }) ? 'held' : false;
   }
   const result = await submitStandaloneTfiberProofUpload({ message, channel, hasScreenshot, enrichedPayload });
   if (!result) return false;
@@ -2404,7 +2415,7 @@ async function handleUndo(interaction) {
   });
 
   await interaction.editReply({
-    content: `↩️ **Undone** — removed your last log · ${SPEED_DISPLAY[removedLog.speed] || removedLog.speed}`,
+    content: `Removed your last deal, ${SPEED_DISPLAY[removedLog.speed] || removedLog.speed}.`,
     embeds: [],
   });
 }
@@ -3077,7 +3088,7 @@ async function createMarketOnce(key, { marketName, city, state, isp = 'T-Fiber' 
 
 /** Market + role + a chat under BLITZES locked to the role from the first second (createMarketOnce and the board
  *  sync). marketId given = that market (the board passes its own); else an exact-name market is reused. A market
- *  whose old chat still exists gets it reopened, history kept. No location or ISP = the topic is left alone. */
+ *  whose old chat still exists gets it reopened, history kept. The topic is always crewTopic(). */
 async function openBlitzChat(guild, { marketName, marketId = null, city = null, state = null, isp = null, by }) {
   await guild.channels.fetch().catch(() => null);
   const F = PermissionsBitField.Flags;
@@ -3092,7 +3103,7 @@ async function openBlitzChat(guild, { marketName, marketId = null, city = null, 
   await ensureMarketRole(guild, resolveMarket(market.marketId).market);
   const location = [city, state].filter(Boolean).join(', ');
   const where = location ? ` (${location})` : '';
-  const topic = location && isp ? `${location} · ${isp}. Log a deal: post your speed, like 1g or 2g, with ${joinMatch.TFIBER_PROOF_SHOT}.` : null;
+  const topic = boardSync.crewTopic({ city, state }, requiresTfiberProof({ speeds: ['1gig'], marketName, marketId: market.marketId, marketIsp: isp || market.isp }));
   const lines = [];
   let ch = null;
   for (const id of resolveMarket(market.marketId).market.channelIds || []) {
@@ -3104,7 +3115,7 @@ async function openBlitzChat(guild, { marketName, marketId = null, city = null, 
     lines.push(`✅ Reopened #${ch.name} for **${marketName}**${where}, history kept.`);
   } else {
     ch = await guild.channels.create({
-      name: normalizeMarketId(marketName), type: ChannelType.GuildText, parent: blitzes?.id, ...(topic ? { topic } : {}),
+      name: normalizeMarketId(marketName), type: ChannelType.GuildText, parent: blitzes?.id, topic,
       permissionOverwrites: [
         { id: guild.roles.everyone.id, deny: [F.ViewChannel] },
         { id: client.user.id, allow: [F.ViewChannel, F.SendMessages, F.ReadMessageHistory, F.ManageChannels, F.ManageRoles, F.ManageMessages] },
@@ -3115,8 +3126,24 @@ async function openBlitzChat(guild, { marketName, marketId = null, city = null, 
     lines.push(`✅ Created #${ch.name} for **${marketName}**${where}.`);
   }
   await applyMarketChannelLock(ch, resolveMarket(market.marketId).market, guild, client.user.id, marketAccessOpts());
-  if (topic) await ch.setTopic(topic).catch(() => null);
+  // Always written: a reopened chat still carried its "Archived <date>." topic (#birmingham, Danny 12/11).
+  if ((ch.topic || '') !== topic) await ch.setTopic(topic).catch(() => null);
   return { market: resolveMarket(market.marketId).market, ch, lines };
+}
+
+/** Every crew chat under BLITZES carries crewTopic(); set only when it differs (Discord allows 2 topic edits per
+ *  10 minutes). Chats under ARCHIVE are never touched. (Danny 12/11) */
+async function syncCrewTopics(guild) {
+  const blitzes = guild.channels.cache.find((c) => c.type === ChannelType.GuildCategory && /^blitzes$/i.test(c.name));
+  if (!blitzes) return;
+  for (const m of listMarkets()) {
+    for (const id of m.channelIds || []) {
+      const ch = guild.channels.cache.get(id);
+      if (!ch || ch.parentId !== blitzes.id || typeof ch.setTopic !== 'function') continue;
+      const topic = boardSync.crewTopic(m, channelNeedsTfiberProofContext(ch));
+      if ((ch.topic || '') !== topic) await ch.setTopic(topic, 'crew chat topic').catch((err) => console.error(`[topic] #${ch.name}: ${err?.message || err}`));
+    }
+  }
 }
 
 const MOVE_BTN = 'pulse:move:';
@@ -4543,7 +4570,7 @@ async function onMessage(message) {
         if (!handled) rememberTfiberChannelScreenshot(message, channel);
       }
       // Missed deal (Danny 2026-12-09): it looks like a deal but did not parse. One reply per person per 10 minutes.
-      if (!handled && looksLikeDealAttempt(message.content, messageHasScreenshot) && missedReplyDue(missedDealReplies, message.author.id)) {
+      if ((!handled || handled === 'held') && looksLikeDealAttempt(message.content, messageHasScreenshot) && missedReplyDue(missedDealReplies, message.author.id)) {
         await message.reply({ content: MISSED_REPLY, allowedMentions: { parse: [] } }).catch(() => {});
       }
       return;

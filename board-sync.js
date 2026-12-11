@@ -8,6 +8,16 @@
  */
 const { PermissionFlagsBits, OverwriteType } = require('discord.js');
 const { listMarkets, normalizeMarketId } = require('./deal-channels');
+const { TFIBER_PROOF_SHOT } = require('./join-match');
+
+/** The one crew chat topic (Danny 12/11), word for word. No city on the market = it starts at "Log a deal". */
+function crewTopic(market, tfiber) {
+  const where = [market?.city, market?.state].filter(Boolean).join(', ');
+  const how = tfiber
+    ? `Log a deal: post the speed, like 1g or 2g, with ${TFIBER_PROOF_SHOT}.`
+    : 'Log a deal: post the speed, like 1g or 2x 1g.';
+  return where ? `${where}. ${how}` : how;
+}
 
 /** Channel name the bot gives a market (same slug as /market rename and new blitz chats). */
 const slug = (name) => normalizeMarketId(name);
@@ -162,4 +172,4 @@ function proofGaps(logs, chats, day, dayOf) {
   return out;
 }
 
-module.exports = { proofGaps, cardSeatText, planBoardSync, formatBoardSync, gatherBoardState, uniqueMarketId, slug };
+module.exports = { crewTopic, proofGaps, cardSeatText, planBoardSync, formatBoardSync, gatherBoardState, uniqueMarketId, slug };

@@ -32,9 +32,9 @@ function formatMultiSpeedLine(speeds) {
     const n = counts.get(key);
     if (!n) continue;
     const label = SPEED_DISPLAY[key];
-    parts.push(n > 1 ? `${n}× ${label}` : label);
+    parts.push(n > 1 ? `${n}x ${label}` : label);
   }
-  return parts.join(' · ');
+  return parts.join(', ');
 }
 
 const PERSONAL_EVENTS = new Set([
@@ -179,13 +179,13 @@ function buildDealHypeLine({ picked, displayName, movement }) {
 function buildPremiumDealConfirmation(ctx) {
   const { displayName, speeds } = ctx;
 
-  // Owner 2026-10-16: "✅ **Jadin Kent** · 1 Gig · 3 today" with the fibersales.co name; the rep is
-  // the boldest thing. A hype line follows only on a real moment (buildDealHypeLine).
+  // Danny 12/11: "**Jadin Kent**, 1 Gig, 3 today" with the fibersales.co name; no emoji or dots in the text
+  // (the ✅ stays as the reaction on the screenshot). A hype line follows only on a real moment (buildDealHypeLine).
   const name = realName(ctx.userId, displayName);
-  const today = Number(ctx.dealsTodayAfter) > 0 ? ` · ${ctx.dealsTodayAfter} today` : '';
+  const today = Number(ctx.dealsTodayAfter) > 0 ? `, ${ctx.dealsTodayAfter} today` : '';
   const header = speeds.length === 1
-    ? `✅ **${name}** · ${SPEED_DISPLAY[speeds[0]] || speeds[0]}${today}`
-    : `✅ **${name}** · ${speeds.length} deals${today}\n${formatMultiSpeedLine(speeds)}`;
+    ? `**${name}**, ${SPEED_DISPLAY[speeds[0]] || speeds[0]}${today}`
+    : `**${name}**, ${speeds.length} sales${today}\n${formatMultiSpeedLine(speeds)}`;
 
   const parts = [header];
   if (ctx.hypeLine) parts.push(ctx.hypeLine);

@@ -12,6 +12,12 @@ function normalizeAttachments(attachments) {
 
 function createTfiberProofBuffer({ windowMs = DEFAULT_WINDOW_MS, maxEntries = DEFAULT_MAX_ENTRIES } = {}) {
   const entries = [];
+  // Danny 12/11: a bare screenshot waits here for its speed; if no speed claims it in the window, onUnclaimed runs.
+  const unclaimedTimers = new Map();
+  const cancelUnclaimed = (messageId) => {
+    clearTimeout(unclaimedTimers.get(messageId));
+    unclaimedTimers.delete(messageId);
+  };
 
   function prune(nowMs = Date.now()) {
     const cutoff = nowMs - windowMs;
@@ -21,7 +27,7 @@ function createTfiberProofBuffer({ windowMs = DEFAULT_WINDOW_MS, maxEntries = DE
     while (entries.length > maxEntries) entries.shift();
   }
 
-  function remember(entry) {
+  function remember(entry, { onUnclaimed = null } = {}) {
     const attachments = normalizeAttachments(entry?.attachments);
     if (!entry?.messageId || !entry?.userId || !entry?.channelId || !attachments.length) return null;
     const createdTimestamp = normalizeTimestamp(entry.createdTimestamp);
@@ -37,6 +43,15 @@ function createTfiberProofBuffer({ windowMs = DEFAULT_WINDOW_MS, maxEntries = DE
       attachments,
     };
     entries.push(stored);
+    cancelUnclaimed(stored.messageId);
+    if (onUnclaimed) {
+      const timer = setTimeout(() => {
+        unclaimedTimers.delete(stored.messageId);
+        Promise.resolve().then(() => onUnclaimed(stored)).catch(() => {});
+      }, windowMs);
+      timer.unref?.();
+      unclaimedTimers.set(stored.messageId, timer);
+    }
     return stored;
   }
 
@@ -54,6 +69,7 @@ function createTfiberProofBuffer({ windowMs = DEFAULT_WINDOW_MS, maxEntries = DE
     const [entry] = candidates;
     const index = entries.findIndex((item) => item.messageId === entry.messageId);
     if (index !== -1) entries.splice(index, 1);
+    cancelUnclaimed(entry.messageId);
     return { entry, reason: 'matched_recent_screenshot', candidateCount: 1 };
   }
 

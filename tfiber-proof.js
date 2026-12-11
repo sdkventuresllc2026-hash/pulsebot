@@ -131,13 +131,14 @@ function formatTfiberProofLine(result) {
   const missingAddress = missing.includes('serviceAddress');
   const missingInstall = missing.some((field) => ['installationDate', 'installationTimeWindow'].includes(field));
   const missingDetails = missingContact || missingAddress || missingInstall;
+  // Danny 12/11: every "still needed" line says what to reply with. Contact wins over address, as before.
   const detailText = () => {
-    if (missingContact && missingInstall) return 'Customer contact and install details still needed.';
-    if (missingContact) return 'Customer contact details still needed.';
-    if (missingAddress && missingInstall) return 'Service address and install details still needed.';
-    if (missingAddress) return 'Service address still needed.';
-    if (missingInstall) return 'Install details still needed.';
-    return 'Details still needed.';
+    const items = [
+      missingContact ? "the customer's phone or email" : missingAddress ? 'the service address' : null,
+      missingInstall ? 'the install date and time' : null,
+    ].filter(Boolean);
+    if (items.length === 1 && missingInstall) return 'Still needed: the install date and time. Reply to this with it, like Dec 21, 8 to 10 am.';
+    return `Still needed: ${items.join(', and ')}. Reply to this with a screenshot that shows ${items.length > 1 ? 'them' : 'it'}.`;
   };
   if (result.status === 'ORDER_CREATED') {
     return missingDetails
@@ -149,9 +150,9 @@ function formatTfiberProofLine(result) {
       ? `Proof received. Saved to fibersales.co. ${detailText()}`
       : '-# Proof received. Saved to fibersales.co.';
   }
-  if (result.status === 'NEEDS_SCREENSHOT') return 'Proof needed: reply to this card with a screenshot from your T-Mobile order dashboard showing the TMO ID (or DM it to Pulse), within 48 hours.';
-  if (result.status === 'UNLINKED_USER') return 'Proof held: your Discord is not linked to fibersales.co yet. A manager will fix it.';
-  if (result.status === 'NEEDS_REVIEW') return 'Proof needs review: reply to this card with the TMO order number or a clearer screenshot.';
+  if (result.status === 'NEEDS_SCREENSHOT') return 'Proof needed. Reply to this with a screenshot from your T-Mobile order dashboard showing the TMO ID. Without it, this sale comes off the board after 48 hours.';
+  if (result.status === 'UNLINKED_USER') return 'Proof held. Your Discord is not linked to fibersales.co yet. A manager will fix it.';
+  if (result.status === 'NEEDS_REVIEW') return 'Proof needs review. Reply to this with the TMO order number or a clearer screenshot.';
   if (result.status === 'SYNC_DISABLED') return 'Proof saved in Pulse.';
   return `Proof status: ${result.message || result.status}.`;
 }

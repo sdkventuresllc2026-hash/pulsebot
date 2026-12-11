@@ -52,3 +52,24 @@ test('builds a synthetic proof message without changing the deal message id', ()
   assert.equal(merged.attachments.size, 1);
   assert.equal(merged.pulseBufferedProofMessageId, 'proof-1');
 });
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+test('Isaac Greene 12/10: a bare screenshot then "1g" five seconds later goes to the new sale, never to the earlier one (Danny 12/11)', async () => {
+  const buffer = createTfiberProofBuffer({ windowMs: 40 });
+  const filledLatest = [];
+  buffer.remember({ messageId: 'shot', userId: 'isaac', channelId: 'cumming', createdTimestamp: Date.now(), attachments: [screenshot()] }, { onUnclaimed: (e) => filledLatest.push(e.messageId) });
+  const claim = buffer.consume({ userId: 'isaac', channelId: 'cumming', nowMs: Date.now() + 5, excludeMessageId: '1g' });
+  assert.equal(claim.entry.messageId, 'shot');
+  await wait(80);
+  assert.deepEqual(filledLatest, [], 'a claimed screenshot never fills the earlier sale');
+});
+
+test('a bare screenshot nobody claims in the window fills the latest sale, once (Danny 12/11)', async () => {
+  const buffer = createTfiberProofBuffer({ windowMs: 40 });
+  const filledLatest = [];
+  buffer.remember({ messageId: 'shot', userId: 'isaac', channelId: 'cumming', createdTimestamp: Date.now(), attachments: [screenshot()] }, { onUnclaimed: (e) => filledLatest.push(e.messageId) });
+  await wait(80);
+  assert.deepEqual(filledLatest, ['shot']);
+  assert.equal(buffer.consume({ userId: 'isaac', channelId: 'cumming', nowMs: Date.now() }).entry, null);
+});

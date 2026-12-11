@@ -140,12 +140,34 @@ test('proof line is simple but calls out missing contact or install details', ()
   );
   assert.equal(
     formatTfiberProofLine({ status: 'PROOF_ATTACHED', missingFields: ['customerPhone'] }),
-    'Proof received. Saved to fibersales.co. Customer contact details still needed.',
+    "Proof received. Saved to fibersales.co. Still needed: the customer's phone or email. Reply to this with a screenshot that shows it.",
   );
   assert.equal(
     formatTfiberProofLine({ status: 'ORDER_CREATED', missingFields: ['installationDate', 'installationTimeWindow'] }),
-    'Proof received. Saved to fibersales.co. Install details still needed.',
+    'Proof received. Saved to fibersales.co. Still needed: the install date and time. Reply to this with it, like Dec 21, 8 to 10 am.',
   );
+  assert.equal(
+    formatTfiberProofLine({ status: 'ORDER_CREATED', missingFields: ['serviceAddress'] }),
+    'Proof received. Saved to fibersales.co. Still needed: the service address. Reply to this with a screenshot that shows it.',
+  );
+  assert.equal(
+    formatTfiberProofLine({ status: 'ORDER_CREATED', missingFields: ['customerEmail', 'installationDate'] }),
+    "Proof received. Saved to fibersales.co. Still needed: the customer's phone or email, and the install date and time. Reply to this with a screenshot that shows them.",
+  );
+});
+
+test('proof lines: plain words, no emoji, no dots, no dashes, and each starts with the words the post swap looks for (Danny 12/11)', () => {
+  assert.equal(formatTfiberProofLine({ status: 'NEEDS_SCREENSHOT' }), 'Proof needed. Reply to this with a screenshot from your T-Mobile order dashboard showing the TMO ID. Without it, this sale comes off the board after 48 hours.');
+  assert.equal(formatTfiberProofLine({ status: 'NEEDS_REVIEW' }), 'Proof needs review. Reply to this with the TMO order number or a clearer screenshot.');
+  assert.equal(formatTfiberProofLine({ status: 'UNLINKED_USER' }), 'Proof held. Your Discord is not linked to fibersales.co yet. A manager will fix it.');
+  const all = [[], ['customerPhone'], ['serviceAddress'], ['installationDate'], ['customerName', 'installationTimeWindow'], ['serviceAddress', 'installationDate']]
+    .map((missingFields) => formatTfiberProofLine({ status: 'PROOF_ATTACHED', missingFields }))
+    .concat(['NEEDS_SCREENSHOT', 'NEEDS_REVIEW', 'UNLINKED_USER'].map((status) => formatTfiberProofLine({ status })));
+  for (const line of all) {
+    assert.match(line, /^(-# )?Proof (needed|received|held|needs review)/);
+    // "-# " is Discord small text and "T-Mobile" a brand name, not dashes in copy
+    assert.doesNotMatch(line.replace(/^-# /, '').replace(/T-Mobile/g, ''), /[✅·×—–-]/);
+  }
 });
 
 const { describePendingProof, formatTfiberReminderDm, formatOpenProofsForAdmin } = require('./tfiber-proof');

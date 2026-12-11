@@ -1,6 +1,15 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { planBoardSync, formatBoardSync, uniqueMarketId } = require('./board-sync');
+const { planBoardSync, formatBoardSync, uniqueMarketId, crewTopic } = require('./board-sync');
+
+test('crew chat topic, word for word (Danny 12/11)', () => {
+  assert.equal(crewTopic({ city: 'Clayton', state: 'NC', isp: 'T-Fiber' }, true),
+    'Clayton, NC. Log a deal: post the speed, like 1g or 2g, with a screenshot from your T-Mobile order dashboard showing the TMO ID.');
+  assert.equal(crewTopic({ city: 'Dayton', state: 'OH', isp: 'Kinetic' }, false), 'Dayton, OH. Log a deal: post the speed, like 1g or 2x 1g.');
+  assert.equal(crewTopic({ marketName: 'Greensboro' }, true),
+    'Log a deal: post the speed, like 1g or 2g, with a screenshot from your T-Mobile order dashboard showing the TMO ID.');
+  assert.equal(crewTopic(null, false), 'Log a deal: post the speed, like 1g or 2x 1g.');
+});
 
 const market = (marketId, marketName, extra = {}) => ({ marketId, marketName, blitzId: null, chat: marketId, ...extra });
 

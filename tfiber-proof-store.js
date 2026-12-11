@@ -192,22 +192,25 @@ function selectRecentTfiberProofLog(logs, {
 /**
  * Where a channel screenshot goes when no open request carries its TMO id (owner 2026-10-29, Caleb Head, #michigan):
  *  - a reply to a deal post (or to the "1g" under it) → that request, however old;
- *  - else the rep's ONE open request from this shift (maxAgeMs) that is still waiting for its FIRST screenshot.
+ *  - else the rep's open request from this shift (maxAgeMs) in this chat that is still waiting for its FIRST screenshot.
+ *    Two waiting ("2x 1g" then two screenshots): the oldest first, the next screenshot takes the next one (Danny 12/11).
  * A request that already got a screenshot (NEEDS_REVIEW) or one from an earlier shift is never adopted on time alone:
  * that glued a new day's order onto a 17-hour-old "1g" and left the real "1g" six seconds later asking for a screenshot.
  */
-function selectAdoptablePending(pendingItems, { nowMs, maxAgeMs, replyToMessageId = null } = {}) {
-  const open = (pendingItems || []).filter((item) => item && !item.reminders?.expiredAt);
+function selectAdoptablePending(pendingItems, { nowMs, maxAgeMs, replyToMessageId = null, channelId = null } = {}) {
+  const open = (pendingItems || []).filter((item) => item && !item.reminders?.expiredAt)
+    // same chat only; a request saved with no channel is not ruled out
+    .filter((item) => !channelId || !item.channelId || String(item.channelId) === String(channelId));
   if (replyToMessageId) {
     const replied = open.find((item) => item.messageId && String(item.messageId) === String(replyToMessageId));
     if (replied) return { pending: replied, reason: 'replied_to_deal' };
   }
-  const fresh = open.filter((item) => {
-    const at = Date.parse(item.timestamp || item.createdAt || '');
-    return (item.proofStatus || 'NEEDS_SCREENSHOT') === 'NEEDS_SCREENSHOT' && Number.isFinite(at) && Math.abs(Number(nowMs) - at) <= Number(maxAgeMs);
-  });
-  if (fresh.length === 1) return { pending: fresh[0], reason: 'single_fresh_pending' };
-  return { pending: null, reason: fresh.length ? 'ambiguous_fresh_pending' : 'none' };
+  const at = (item) => Date.parse(item.timestamp || item.createdAt || '');
+  const fresh = open
+    .filter((item) => (item.proofStatus || 'NEEDS_SCREENSHOT') === 'NEEDS_SCREENSHOT' && Number.isFinite(at(item)) && Math.abs(Number(nowMs) - at(item)) <= Number(maxAgeMs))
+    .sort((a, b) => at(a) - at(b));
+  if (!fresh.length) return { pending: null, reason: 'none' };
+  return { pending: fresh[0], reason: fresh.length === 1 ? 'single_fresh_pending' : 'oldest_fresh_pending' };
 }
 
 /** The rep's deal that their own screenshot logged moments ago in this channel and no typed speed has confirmed yet:

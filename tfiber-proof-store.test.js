@@ -152,7 +152,29 @@ test('selectAdoptablePending takes the one request from this shift still waiting
   const picked = selectAdoptablePending([stale, fresh], { nowMs, maxAgeMs: SHIFT });
   assert.equal(picked.pending.logId, 'fresh');
   assert.equal(picked.reason, 'single_fresh_pending');
-  assert.equal(selectAdoptablePending([fresh, { ...fresh, logId: 'fresh-2' }], { nowMs, maxAgeMs: SHIFT }).reason, 'ambiguous_fresh_pending');
+});
+
+test('selectAdoptablePending: two sales waiting, one screenshot proves one, oldest first, next screenshot the next (Danny 12/11)', () => {
+  const nowMs = Date.parse('2026-12-10T22:05:00.000Z');
+  const first = stamped({ logId: 'first', createdAt: '2026-12-10T22:00:00.000Z' }, { proofStatus: 'NEEDS_SCREENSHOT', channelId: 'cumming' });
+  const second = stamped({ logId: 'second', createdAt: '2026-12-10T22:00:00.000Z' }, { proofStatus: 'NEEDS_SCREENSHOT', channelId: 'cumming', timestamp: '2026-12-10T22:00:01.000Z' });
+  const waiting = [second, first];
+  const shot1 = selectAdoptablePending(waiting, { nowMs, maxAgeMs: SHIFT, channelId: 'cumming' });
+  assert.equal(shot1.pending.logId, 'first');
+  assert.equal(shot1.reason, 'oldest_fresh_pending');
+  shot1.pending.proofStatus = 'PROOF_ATTACHED'; // what saving the first screenshot does
+  assert.equal(selectAdoptablePending(waiting, { nowMs, maxAgeMs: SHIFT, channelId: 'cumming' }).pending.logId, 'second');
+  second.proofStatus = 'PROOF_ATTACHED';
+  // both proven: a third screenshot finds nothing waiting, so it is never glued onto a proven sale
+  assert.equal(selectAdoptablePending(waiting, { nowMs, maxAgeMs: SHIFT, channelId: 'cumming' }).pending, null);
+});
+
+test('selectAdoptablePending: a screenshot only counts for a sale in the same chat (Danny 12/11)', () => {
+  const nowMs = Date.parse('2026-12-10T22:05:00.000Z');
+  const clayton = stamped({ logId: 'clayton', createdAt: '2026-12-10T22:00:00.000Z' }, { proofStatus: 'NEEDS_SCREENSHOT', channelId: 'clayton', messageId: 'm-1g' });
+  assert.equal(selectAdoptablePending([clayton], { nowMs, maxAgeMs: SHIFT, channelId: 'lexington' }).pending, null);
+  assert.equal(selectAdoptablePending([clayton], { nowMs, maxAgeMs: SHIFT, channelId: 'lexington', replyToMessageId: 'm-1g' }).pending, null);
+  assert.equal(selectAdoptablePending([clayton], { nowMs, maxAgeMs: SHIFT, channelId: 'clayton' }).pending.logId, 'clayton');
 });
 
 test('selectAdoptablePending: a reply to the deal post wins, however old the request', () => {

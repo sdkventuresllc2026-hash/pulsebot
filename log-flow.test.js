@@ -22,12 +22,18 @@ test('buildPremiumDealConfirmation is a plain header plus the hype line', () => 
     dealsTodayAfter: 6,
     hypeLine: '**Five-deep.**',
   });
-  assert.equal(out, '✅ **Jacob Arnold** · 1 Gig · 6 today\n**Five-deep.**');
+  assert.equal(out, '**Jacob Arnold**, 1 Gig, 6 today\n**Five-deep.**');
 });
 
 test('the header always carries the count; the hype line is a word or two', () => {
   const out = buildPremiumDealConfirmation({ displayName: 'Jadin Kent', speeds: ['1gig'], dealsTodayAfter: 7, hypeLine: '**Heater.**' });
-  assert.equal(out, '✅ **Jadin Kent** · 1 Gig · 7 today\n**Heater.**');
+  assert.equal(out, '**Jadin Kent**, 1 Gig, 7 today\n**Heater.**');
+});
+
+test('several sales in one post: count says sales, speeds on the next line (Danny 12/11)', () => {
+  const out = buildPremiumDealConfirmation({ displayName: 'Isaac Greene', speeds: ['1gig', '1gig', '2gig'], dealsTodayAfter: 3 });
+  assert.equal(out, '**Isaac Greene**, 3 sales, 3 today\n2x 1 Gig, 2 Gig');
+  assert.doesNotMatch(out, /[✅·×—–]/);
 });
 
 test('routine events get no hype line on the deal log (owner 2026-10-16)', () => {
