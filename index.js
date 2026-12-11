@@ -502,6 +502,9 @@ function tryClaimLogReply(keys) {
 }
 
 const tfiberChannelProofBuffer = createTfiberProofBuffer();
+// Bare screenshot still being read, per rep + chat. A speed typed right behind it waits for the read
+// (Danny 12/11, Isaac Greene: a reposted screenshot + "2g" 3 s later logged the same order twice).
+const tfiberShotsInFlight = new Map();
 
 function channelNeedsTfiberProofContext(channel, marketIdentity = null, blitzName = null) {
   const identity = marketIdentity || marketIdentityForChannel(channel);
@@ -1843,7 +1846,8 @@ async function handleUnclaimedScreenshot({ message, channel, hasScreenshot, tmoO
   const result = await submitStandaloneTfiberProofUpload({ message, channel, hasScreenshot, enrichedPayload });
   if (!result) return false;
   const det = result.orderId ? await postOrderDetails({ discordUserId: message.author.id, currentMessageId: message.id, orderId: result.orderId }) : null;
-  if (det?.found && det.sourceMessageId) return fixPost(det);
+  // 'existing' = this order already has its deal post, so a speed typed right behind it is not a new deal.
+  if (det?.found && det.sourceMessageId) return (await fixPost(det)) && 'existing';
   const proofLine = formatTfiberProofLine(det?.found ? { ...result, missingFields: det.missingFields } : result) || 'Proof received.';
   const speed = speedFromPlan(enrichedPayload?.extracted?.planName);
   if (speed) {
@@ -4586,8 +4590,15 @@ async function onMessage(message) {
 
     if (!hasMessageText) {
       if (messageHasScreenshot && isTfiberProofChannel) {
-        const handled = await handleTfiberProofChannelUpload(message, channel);
-        if (!handled) rememberTfiberChannelScreenshot(message, channel);
+        const key = `${message.author.id}:${channel.id}`;
+        const done = handleTfiberProofChannelUpload(message, channel).then((handled) => {
+          if (!handled) rememberTfiberChannelScreenshot(message, channel);
+          return handled;
+        });
+        const entry = { at: message.createdTimestamp || Date.now(), done: done.catch(() => false) };
+        tfiberShotsInFlight.set(key, entry);
+        setTimeout(() => { if (tfiberShotsInFlight.get(key) === entry) tfiberShotsInFlight.delete(key); }, TFIBER_CHANNEL_PROOF_WINDOW_MS);
+        await done;
       }
       return;
     }
@@ -4656,6 +4667,16 @@ async function onMessage(message) {
     if (parsed.speeds.length === 1) {
       const speed = parsed.speeds[0];
       if (isTfiberProofChannel && !messageHasScreenshot) {
+        const shotKey = `${userId}:${channel.id}`;
+        const shot = tfiberShotsInFlight.get(shotKey);
+        if (shot && Math.abs((message.createdTimestamp || Date.now()) - shot.at) <= TFIBER_CHANNEL_PROOF_WINDOW_MS) {
+          tfiberShotsInFlight.delete(shotKey);
+          // The screenshot just before this was an order already on the board: same deal, not a new one.
+          if ((await shot.done) === 'existing') {
+            await message.react('✅').catch(() => {});
+            return;
+          }
+        }
         // Owner 2026-10-29: the rep's screenshot came first and already logged this deal; the typed speed confirms it.
         // (A speed WITH its own screenshot is always its own deal.)
         const data = await readLeaderboard().catch(() => null);
