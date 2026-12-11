@@ -9,7 +9,8 @@ let names = new Map();
 /** "Andrew moody" -> "Andrew Moody" (Danny 12/10): every word starts with a capital; the rest stays as typed (McInnis). */
 function tidy(name) {
   const n = String(name || '').replace(SELLING_PROFILE, '').replace(/\s+/g, ' ').trim();
-  return n.replace(/(^|[\s'-])(\p{Ll})/gu, (m, a, c) => a + c.toUpperCase());
+  return n.replace(/(^|[\s'-])(\p{Ll})/gu, (m, a, c) => a + c.toUpperCase())
+    .replace(/\bMc(\p{Ll})/gu, (m, c) => 'Mc' + c.toUpperCase()); // Mcinnis -> McInnis (Danny 12/11)
 }
 
 function setFromRoster(people) {

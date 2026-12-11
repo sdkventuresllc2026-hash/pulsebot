@@ -309,7 +309,7 @@ async function seatAfterBoard(guild, roster) {
 }
 
 const joinMatch = require('./join-match');
-const { realName } = require('./real-names');
+const { realName, tidy } = require('./real-names');
 const { postDiscordLink } = require('./fiberSalesOsClient');
 
 /** Link a member to an exact OS person, then name, access and market channel follow. */
@@ -2884,9 +2884,9 @@ async function handleAdminConnectChannel(interaction) {
 
 /** Nickname format, owner decision 2026-07-28: "Real Name (Handle)" so the member list is
  *  searchable by real name while the leaderboard keeps the name people actually go by. */
-function buildNickname(realName, handle) {
-  const full = handle ? `${realName} (${handle})` : realName;
-  return full.length <= 32 ? full : realName.slice(0, 32); // Discord hard limit; the real name wins.
+// Real name only, so tags match the boards (Danny 12/11; replaces the July "Name (Handle)" format).
+function buildNickname(realName, _handle) {
+  return tidy(realName).slice(0, 32); // Discord hard limit.
 }
 
 /** /market create — market + role + channel mapping + channel lock, in one step.

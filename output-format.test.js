@@ -39,7 +39,7 @@ test('formatLeaderboard daily (Danny 12/9): title says sales, date + quarter + a
     'Wed, Dec 9. Q3, as of 6:12 PM',
     '',
     '**1 Henry Sells, 5**',
-    '2 Gabe Mcmurray, 2',
+    '2 Gabe McMurray, 2',
     '2 Jayden Clark, 2',
     '2 Kiaryn Crawford, 2',
     '5 Levi Betley, 1',
