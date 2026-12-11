@@ -168,7 +168,7 @@ test('salesBoardMessage: picture when it drew, text card when it did not', () =>
   assert.ok(salesBoardMessage('**T**\nbody', null).embeds);
   const pic = salesBoardMessage('**T**\n[Full board on fibersales.co](https://x)', Buffer.from('png'), 'sales-today-all.png');
   assert.equal(pic.files[0].name, 'sales-today-all.png');
-  assert.equal(pic.files[0].description, 'T\nFull board on fibersales.co');
+  assert.equal(pic.files[0].description, undefined, 'no ALT tag on the picture');
   assert.equal(pic.embeds, undefined);
 });
 

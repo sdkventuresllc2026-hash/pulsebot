@@ -315,7 +315,7 @@ test('cards: with a PNG the message is the tag line and small lines, card attach
   assert.equal(g.sent[0].content, "Tonight's top 2: <@1> <@2>\n" + b.LINK);
   assert.equal(g.sent[0].files[0].attachment, png);
   assert.equal(g.sent[0].files[0].name, 'card.png');
-  assert.equal(g.sent[0].files[0].description, 'Doors tonight, Slidell, Tue, Dec 8, Q4, as of 8:31 PM. 1 Jordan Hale, 84 doors, 2 sales. 2 Trent Calloway, 77 doors. 161 doors, 2 sales from 2 reps.');
+  assert.equal(g.sent[0].files[0].description, undefined, 'no ALT tag on the picture');
   assert.ok(g.sent.every((m) => m.flags === 4), 'no link preview under any post (SuppressEmbeds)');
   assert.deepEqual(g.sent[0].allowedMentions, { parse: [], users: [] });
 });

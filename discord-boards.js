@@ -280,7 +280,7 @@ function withCard(post, png) {
   if (!png) return post;
   const lines = post.content.split('\n');
   const content = post.cardContent ?? [lines[0], ...lines.slice(1).filter((l) => l.startsWith('-#'))].join('\n');
-  return { ...post, content, files: [{ attachment: png, name: 'card.png', description: post.alt ?? altText(post.content) }] };
+  return { ...post, content, files: [{ attachment: png, name: 'card.png' }] }; // no alt text: Discord shows an ALT tag (Danny 12/10)
 }
 /** Fetch the card, then send through the one test channel guard. fetchCard(card) → Buffer or null, never throws. */
 async function sendBoardCard(guild, post, fetchCard, opts) {

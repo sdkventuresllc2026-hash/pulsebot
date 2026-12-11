@@ -300,12 +300,11 @@ function salesCardInput({ scope, period, rows, total, market, now = new Date(), 
   };
 }
 
-/** Picture reply when the card draws, else the text card. Alt text = the text board, for screen readers and search. */
+/** Picture reply when the card draws, else the text card. */
 function salesBoardMessage(text, png, fileName = 'sales.png') {
   if (!png) return { embeds: [asCard(text)] };
-  const alt = String(text).replace(/\*\*/g, '').replace(/\[(.+?)\]\(.+?\)/g, '$1').slice(0, 1000);
   const url = /weekly/.test(fileName) ? 'https://www.fibersales.co/leaderboard?range=week' : 'https://www.fibersales.co/leaderboard';
-  return { content: `-# [Full board on fibersales.co](<${url}>)`, files: [{ attachment: png, name: fileName, description: alt }] };
+  return { content: `-# [Full board on fibersales.co](<${url}>)`, files: [{ attachment: png, name: fileName }] }; // no alt text: Discord shows an ALT tag on pictures that have it (Danny 12/10)
 }
 
 /** fibersales.co signature gold (--primary in the app's globals.css). */
