@@ -401,3 +401,63 @@ test('wrong channel reply: two short sentences naming the crew chat, the first o
     assert.doesNotMatch(text, /!|`|[—–-]|·/); // no "!lb" words, no backticks, no dashes, no market list
   }
 });
+
+// ---------- one crew per person (Danny 12/11) ----------
+{
+  const now = Date.parse('2026-12-10T22:00:00Z'), ago = (h) => new Date(now - h * 3_600_000).toISOString();
+  const cards = [
+    { id: 1, name: 'Lexington', members: ['henry', 'rex'] }, { id: 2, name: 'Clayton', members: ['henry', 'michal', 'moved'] },
+    { id: 3, name: 'Michigan', members: ['caleb', 'jacob'] }, { id: 4, name: 'Cumming', members: ['caleb', 'isaac'] },
+  ];
+  const cardOfLog = (l) => l.card;
+  const log = (userId, card, h) => ({ userId, card, timestamp: ago(h) });
+  const run = (p, logs) => b.crewFor(p, { cards, logs, cardOfLog, now });
+
+  test('crew: Henry on Lexington and Clayton, selling in Clayton, is Clayton', () =>
+    assert.equal(run({ ids: ['henry'], crew: 'Lexington', manager: true }, [log('henry', 'Clayton', 3)]), 'Clayton'));
+  test('crew: Caleb on Michigan and Cumming, selling in Cumming, is Cumming', () =>
+    assert.equal(run({ ids: ['caleb'], crew: 'Michigan', manager: true }, [log('caleb', 'Cumming', 5), log('caleb', 'Cumming', 1)]), 'Cumming'));
+  test('crew: sold in two towns today, the later sale wins', () =>
+    assert.equal(run({ ids: ['henry'], crew: 'Lexington', manager: true }, [log('henry', 'Clayton', 6), log('henry', 'Lexington', 1)]), 'Lexington'));
+  test('crew: no sale in 7 days, the newest card', () =>
+    assert.equal(run({ ids: ['henry'], crew: 'Lexington', manager: true }, [log('henry', 'Clayton', 24 * 8)]), 'Lexington'));
+  test('crew: a rep moved mid week is on the new card before their first sale there', () =>
+    assert.equal(run({ ids: ['moved'], crew: 'Clayton', manager: false }, [log('moved', 'Lexington', 48)]), 'Clayton'));
+  test('crew: a manager selling in a chat whose card they are not on shows that chat', () =>
+    assert.equal(run({ ids: ['boss'], crew: 'Lexington', manager: true }, [log('boss', 'Cumming', 2)]), 'Cumming'));
+  test('crew: a sale in an archived or cardless chat never names a crew', () =>
+    assert.equal(run({ ids: ['rex'], crew: 'Lexington', manager: false }, [log('rex', 'Pampa', 2), log('rex', null, 1)]), 'Lexington'));
+  test('crew: knocked, never sold, the card; on no card and no sale, none', () => {
+    assert.equal(run({ ids: ['jacob'], crew: 'Michigan', manager: false }, []), 'Michigan');
+    assert.equal(run({ ids: ['nocard'], crew: null, manager: false }, [log('nocard', 'Clayton', 1)]), null);
+  });
+  test('crew: two Discord accounts for one person count as one', () =>
+    assert.equal(run({ ids: ['caleb', 'caleb2'], crew: 'Michigan', manager: true }, [log('caleb2', 'Cumming', 1)]), 'Cumming'));
+
+  test('crew: buildPeople marks managers; withCrews puts each person on one crew board only', () => {
+    const people = b.buildPeople([
+      { human: 'henry', name: 'Henry Sells', kind: 'manager', discordUserId: 'henry', blitz: 'Lexington', board: 'group:a', doorsToday: 40 },
+      { human: 'henry', name: 'Henry Sells', kind: 'rep', discordUserId: 'henry', blitz: 'Lexington', board: 'group:a', doorsToday: 40 },
+      { human: 'rex', name: 'Rex Lane', kind: 'rep', discordUserId: 'rex', blitz: 'Lexington', board: 'group:a', doorsToday: 30 },
+      { human: 'michal', name: 'Michal Stapleton', kind: 'rep', discordUserId: 'michal', blitz: 'Clayton', board: 'group:a', doorsToday: 50 },
+    ]);
+    assert.equal(people.find((p) => p.key === 'henry').manager, true);
+    assert.equal(people.find((p) => p.key === 'rex').manager, false);
+    const logs = [{ ...log('henry', 'Clayton', 2), date: '2026-12-10' }, { ...log('henry', 'Clayton', 30 * 24), date: '2026-11-10' }];
+    const crewed = b.withCrews(people, { cards, logs, cardOfLog, now });
+    const posts = b.crewPosts(crewed, b.salesByUser(logs, '2026-12-10'), new Date(now), () => 'America/New_York');
+    const onBoards = posts.flatMap((p) => p.card.rows.map((r) => `${p.crew}:${r.name}`));
+    assert.deepEqual(onBoards.filter((x) => x.endsWith('Henry Sells')), ['Clayton:Henry Sells']);
+    assert.deepEqual(posts.find((p) => p.crew === 'Clayton').card.rows.find((r) => r.name === 'Henry Sells'), { name: 'Henry Sells', doors: 40, sales: 1 });
+    const company = b.companyPosts(crewed, b.salesByUser(logs, '2026-12-10'), new Date(now));
+    assert.equal(company[0].card.rows.find((r) => r.name === 'Henry Sells').crew, 'Clayton');
+  });
+}
+
+test('wins: the town is the one crew first; today\'s latest sale chat only for someone on no crew (Danny 12/11)', () => {
+  const sale = (marketName) => ({ userId: 'henry', date: TODAY, marketName });
+  const crewed = b.winsPass({ state: live({ henry: 4 }), today: TODAY, people: [person('henry', 'group:x', 'Clayton')], logs: [...Array(4).fill(sale('Clayton')), sale('Lexington')] });
+  assert.match(crewed.posts[0].content, /has 5 today in Clayton$/);
+  const noCrew = b.winsPass({ state: live({ henry: 4 }), today: TODAY, people: [person('henry', 'group:x', null)], logs: [...Array(4).fill(sale('Clayton')), sale('Lexington')] });
+  assert.match(noCrew.posts[0].content, /has 5 today in Lexington$/);
+});

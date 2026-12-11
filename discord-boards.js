@@ -126,10 +126,11 @@ function buildPeople(active, exclude = () => false) {
   const byHuman = new Map();
   for (const r of active || []) {
     const key = r.human || cleanName(r.name).toLowerCase();
-    const p = byHuman.get(key) || { key, name: cleanName(r.name), ids: [], discordId: null, crew: null, board: null, doorsToday: null, excluded: false, since: null, repRows: 0, osSaleKnown: true, osFirstSale: null };
+    const p = byHuman.get(key) || { key, name: cleanName(r.name), ids: [], discordId: null, crew: null, manager: false, board: null, doorsToday: null, excluded: false, since: null, repRows: 0, osSaleKnown: true, osFirstSale: null };
     if (r.discordUserId && !p.ids.includes(r.discordUserId)) p.ids.push(r.discordUserId);
     p.discordId = p.discordId || r.discordUserId || null;
-    p.crew = p.crew || r.blitz || null;
+    p.crew = p.crew || r.blitz || null; // the newest card; withCrews() turns it into the one crew
+    if (r.kind === 'manager') p.manager = true;
     if (r.board && boardRank(r.board) > boardRank(p.board)) p.board = r.board;
     if (r.doorsToday != null) p.doorsToday = Math.max(p.doorsToday ?? 0, r.doorsToday);
     if (r.since && (!p.since || r.since < p.since)) p.since = r.since; // start day in the OS: the earliest record
@@ -142,6 +143,34 @@ function buildPeople(active, exclude = () => false) {
     byHuman.set(key, p);
   }
   return [...byHuman.values()].filter((p) => !p.excluded && p.board && p.board !== 'hidden');
+}
+
+// ---------- one crew per person (Danny 12/11) ----------
+const CREW_DAYS = 7;
+/**
+ * A person's crew: the chat of their latest sale in the past 7 days, if they can still post there (on that chat's card,
+ * or a manager). Otherwise their newest card. Doors and sales stay together: one person, one crew, every board and post.
+ * person { ids, crew: newest card or null, manager }; cards = roster.blitzes [{ name, members: discord ids }];
+ * logs: active approved deal logs, proof in or not; cardOfLog(log) → card name or null (by channel id, never market id).
+ */
+function crewFor(person, { cards = [], logs = [], cardOfLog, now = Date.now() }) {
+  const mine = new Set(cards.filter((c) => (c.members || []).some((id) => person.ids.includes(String(id)))).map((c) => c.name));
+  const live = new Set(cards.map((c) => c.name));
+  let last = null;
+  for (const l of logs) {
+    const at = Date.parse(l.timestamp || '');
+    if (!person.ids.includes(l.userId) || !(now - at <= CREW_DAYS * 86_400_000)) continue;
+    const card = cardOfLog(l);
+    if (!card || !live.has(card)) continue; // an archived or cardless chat never names a crew
+    if (!mine.has(card) && !person.manager) continue; // a rep taken off that card moved crews
+    if (!last || at >= last.at) last = { at, card };
+  }
+  return last ? last.card : person.crew || null;
+}
+/** Every person's crew set by crewFor(). Logs older than 7 days are dropped once here, not per person. */
+function withCrews(people, { cards, logs, cardOfLog, now = Date.now() }) {
+  const recent = (logs || []).filter((l) => now - Date.parse(l.timestamp || '') <= CREW_DAYS * 86_400_000);
+  return people.map((p) => ({ ...p, crew: crewFor(p, { cards: cards || [], logs: recent, cardOfLog, now }) }));
 }
 
 const logDay = (l) => l.date || String(l.timestamp || '').slice(0, 10);
@@ -419,7 +448,7 @@ function winsPass({ state, today, people, logs }) {
       if (!b && was === 0 && osClear && once('first')) hit.push('first');
       if (!hit.length) continue;
       const lead = ORDER.find((m) => hit.includes(m));
-      const crew = crewFallback.get(p.key) || p.crew || ''; // chat of today's latest sale first, same as master (Danny 12/10)
+      const crew = p.crew || crewFallback.get(p.key) || ''; // the one crew (withCrews, Danny 12/11); no card = today's latest sale chat
       const lines = [winsLine[lead](tagOf(p), c, crew, b)];
       if (lead !== 'pb' && hit.includes('pb')) lines.push(pbAddOn(b)); // threshold and best together: one post
       candidates.push({ board, lead, content: lines.join('\n'), userIds: p.discordId ? [p.discordId] : [] });
@@ -464,7 +493,7 @@ module.exports = { logDay,
   ET, LINK, WELCOME_TEXT,
   boardsTestChannelId, wrongChannelReply, sendBoardPost, boardGroups, boardExtraIds, groupOfBoard, groupsLive, liveChannelFor, withGroupBoards, sendBoardCard, withCard, altText,
   dayKey, hourIn, lastWeek, tzForState, quarterWord,
-  buildPeople, tagOnlyMembers, salesByUser, countedLogs,
+  buildPeople, crewFor, withCrews, tagOnlyMembers, salesByUser, countedLogs,
   crewBoardText, companyBoardText, mondayText, effective,
   crewPosts, companyPosts, mondayPosts, groupLabel,
   winsPass, winsSamples,

@@ -752,11 +752,14 @@ function crewPersonOf(active, userId) {
   return { ids: [...new Set(rows.map((r) => r.discordUserId).filter(Boolean).map(String))], crew: rows.find((r) => r.blitz)?.blitz || null, manager: rows.some((r) => r.kind === 'manager') };
 }
 
-/** The person's crew chat id, or null when Pulse does not know their crew. */
+/** The person's crew chat id (their one crew, boards.crewFor), or null when Pulse does not know their crew. */
 async function yourCrewChatId(userId) {
   const roster = await fetchAccessRoster().catch(() => null);
   if (!roster?.ok) return null;
-  const crew = crewPersonOf(roster.active, userId)?.crew;
+  const person = crewPersonOf(roster.active, userId);
+  if (!person) return null;
+  const data = await readLeaderboard().catch(() => null);
+  const crew = boards.crewFor(person, crewOpts(roster, data ? approvedDealLogs(activeDealLogs(data)) : []));
   return crew ? crewChatId(crew, roster.blitzes) : null;
 }
 
@@ -931,12 +934,30 @@ function withoutOwner(rows, guild) {
   return rows.filter((r) => !skip({ discordUserId: r.userId, name: r.displayName || r.username || '' }));
 }
 
-/** Each person shows the town of the chat of their latest sale (Danny 12/10: Henry sells in Clayton but is also on the
- *  Lexington card). No known chat = the blitz card they're on, else the chat count as before. */
-function withBlitzTowns(rows, active) {
-  const blitzOf = new Map((active || []).filter((r) => r.discordUserId && r.blitz).map((r) => [String(r.discordUserId), r.blitz]));
-  return rows.map((row) => (row.latestMarket ? { ...row, market: row.latestMarket }
-    : blitzOf.has(String(row.userId)) ? { ...row, market: blitzOf.get(String(row.userId)) } : row));
+/** Map a deal log to its blitz card name (Danny 12/11): channel id, then its market, then the market's boardCardId,
+ *  then that card's name in roster.blitzes. Never by market id (Michigan's id trap). */
+function cardOfLogFor(cards) {
+  const byChannel = new Map();
+  for (const m of listMarkets()) {
+    const card = m.boardCardId ? (cards || []).find((c) => String(c.id) === String(m.boardCardId)) : null;
+    if (card) for (const id of m.channelIds || []) byChannel.set(String(id), card.name);
+  }
+  return (log) => byChannel.get(String(log?.channelId || '')) || null;
+}
+
+/** boards.crewFor / withCrews options. logs: every active, approved deal log; a sale waiting on proof counts too. */
+const crewOpts = (roster, logs) => ({ cards: roster.blitzes || [], logs, cardOfLog: cardOfLogFor(roster.blitzes), now: Date.now() });
+
+/** Each person shows their one crew (Danny 12/11, boards.crewFor), the same town as every other board and #wins.
+ *  Someone the roster has no crew for keeps the chat of their latest sale. allLogs: every active approved log. */
+function withBlitzTowns(rows, roster, allLogs) {
+  const crewOf = new Map();
+  if (roster?.ok) {
+    for (const p of boards.withCrews(boards.buildPeople(roster.active), crewOpts(roster, allLogs))) {
+      for (const id of p.ids) if (p.crew) crewOf.set(String(id), p.crew);
+    }
+  }
+  return rows.map((row) => { const town = crewOf.get(String(row.userId)) || row.latestMarket; return town ? { ...row, market: town } : row; });
 }
 
 function withCompetitionRanks(rows) {
@@ -1003,7 +1024,7 @@ async function handlePhase3Master(interaction, period = 'alltime') {
   const showQuarter = timeframe === 'daily';
 
   const roster = await fetchAccessRoster().catch(() => null);
-  const board = { scope: 'master', period: timeframe, rows: withBlitzTowns(withoutOwner(phase3Rows(logs), interaction.guild), roster?.ok ? roster.active : []), total: logs.length };
+  const board = { scope: 'master', period: timeframe, rows: withBlitzTowns(withoutOwner(phase3Rows(logs), interaction.guild), roster, approvedDealLogs(activeDealLogs(data))), total: logs.length };
   const png = await fetchBoardCard(salesCardInput(board)).catch(() => null);
   const sent = await interaction.editReply({ content: '', ...salesBoardMessage(formatLeaderboard(board), png, boardFile(timeframe, 'master')) });
   // Latest live board only (Danny 2026-12-09): the new today board replaces Pulse's previous one in this chat.
@@ -1081,7 +1102,7 @@ async function buildTextLeaderboardContent(channel, intent, data, viewer = {}) {
     const allLogs = await scopeLogsForMasterChat(approvedDealLogs(activeDealLogs(data)), channel, viewer);
     const logs = filterPhase3Timeframe(allLogs, timeframe, data);
     const roster = await fetchAccessRoster().catch(() => null);
-    const board = { scope: 'master', period: timeframe, rows: withBlitzTowns(withoutOwner(phase3Rows(logs), channel?.guild), roster?.ok ? roster.active : []), total: logs.length };
+    const board = { scope: 'master', period: timeframe, rows: withBlitzTowns(withoutOwner(phase3Rows(logs), channel?.guild), roster, approvedDealLogs(activeDealLogs(data))), total: logs.length };
     return { text: formatLeaderboard(board), card: salesCardInput(board), file: boardFile(timeframe, 'master') };
   }
 
@@ -4039,9 +4060,10 @@ const { fetchDoorsBetween } = require('./fiberSalesOsClient');
 /** Danny never shows on a board (same rule as the door board): the Owner role, or the owner's names. */
 /** Board people, tagged only when they are in the server now. The wins pass runs every minute, so it reads the cache
  *  (kept whole by member events and the 15 minute access fetch); a failed fetch also falls back to the cache. */
-async function boardsPeople(guild, active, { fresh = true } = {}) {
+async function boardsPeople(guild, roster, logs, { fresh = true } = {}) {
   const members = fresh ? await guild.members.fetch().catch(() => guild.members.cache) : guild.members.cache;
-  const people = boards.buildPeople(active, boardsExclude(guild));
+  // One crew per person (Danny 12/11): crew door boards, company boards and #wins all read this crew.
+  const people = boards.withCrews(boards.buildPeople(roster.active, boardsExclude(guild)), crewOpts(roster, logs));
   const gone = people.filter((p) => p.discordId && !members.has(p.discordId));
   if (gone.length) console.log(`[boards] tagged as plain names, not in the server: ${gone.map((p) => p.name).join(', ')}`);
   return boards.tagOnlyMembers(people, (id) => members.has(id));
@@ -4064,11 +4086,12 @@ async function boardsSnapshot(guild) {
   if (!roster.ok) return { ok: false, why: `roster: ${roster.message || roster.status || 'failed'}` };
   const data = await readLeaderboard();
   const at = new Date();
+  const logs = approvedDealLogs(activeDealLogs(data));
   return {
     ok: true, at, roster,
     fresh: doorBoard.syncIsFresh(roster.doorsSyncedAt, at.getTime()),
-    people: await boardsPeople(guild, roster.active),
-    logs: approvedDealLogs(activeDealLogs(data)),
+    people: await boardsPeople(guild, roster, logs),
+    logs,
   };
 }
 
@@ -4149,9 +4172,10 @@ async function runWinsPass(guild) {
   if (!roster.ok) return;
   const data = await readLeaderboard();
   const st = boards.loadState();
+  const logs = approvedDealLogs(activeDealLogs(data));
   const out = boards.winsPass({
     state: st.wins, today: fmtDateInTz(new Date(), getTimeZone()),
-    people: boards.withGroupBoards(await boardsPeople(guild, roster.active, { fresh: false })), logs: approvedDealLogs(activeDealLogs(data)),
+    people: boards.withGroupBoards(await boardsPeople(guild, roster, logs, { fresh: false })), logs,
   });
   boards.saveState({ ...boards.loadState(), wins: out.state }); // saved before posting: a failed send never posts twice
   for (const post of out.posts) {
