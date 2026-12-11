@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { boardsById, scopeFor } = require('./board-scope');
+const { boardsById, scopeFor, chatScope } = require('./board-scope');
 
 const boards = boardsById({ active: [
   { discordUserId: 'caleb', board: 'group:a,b,c' },
@@ -22,3 +22,16 @@ test('hidden and unknown viewers see nothing; owner and "all" see everything', (
   assert.equal(seen('keegan').length, 4);
 });
 test('two records for one human: the stricter board wins', () => assert.deepEqual(seen('dual'), ['mark']));
+
+// Danny 12/11: master in a crew chat shows that chat's org, whoever types it.
+test("a crew chat's master shows the org most of its card is on, whoever types it", () => {
+  const orgOf = (b) => (b === 'all' || b === 'group:a,b,c' ? 'ROS' : b); // "all" people sit on ROS's board
+  const card = { members: ['caleb', 'jayden', 'keegan', 'mark'] };       // 3 ROS, 1 of Don's team
+  const shown = [...logs, { userId: 'keegan' }, { userId: 'manny' }].filter(chatScope(card, boards, orgOf)).map((l) => l.userId);
+  assert.deepEqual(shown, ['caleb', 'jayden', 'keegan']);
+  assert.deepEqual(logs.filter(chatScope({ members: ['mark', 'caleb', 'dual'] }, boards, orgOf)).map((l) => l.userId), ['mark']);
+});
+test('a chat with no card, or no member Pulse knows, shows an empty master, never everyone', () => {
+  assert.deepEqual(logs.filter(chatScope(null, boards)), []);
+  assert.deepEqual(logs.filter(chatScope({ members: ['manny', 'stranger'] }, boards)), []);
+});

@@ -642,19 +642,6 @@ function logsForTimeframe(data, timeframe) {
   return logs;
 }
 
-function dealChannelHint(guild) {
-  const channels = listApprovedDealChannels();
-  const listed = channels
-    .slice(0, 6)
-    .map((c) => (guild?.channels?.cache?.has(c.id) ? `<#${c.id}>` : `#${c.name}`))
-    .join(', ');
-  const markets = listMarkets();
-  if (markets.length) {
-    return markets.map((m) => `**${m.marketName}** (\`#${m.marketId}\` or \`#${m.marketId}-deals\`)`).join(' · ');
-  }
-  return '**virginia** / **greenville** (or `virginia-deals`, `greenville-deals`)';
-}
-
 function activeDealLogs(data) {
   return (data.logs || [])
     .filter((l) => l && !l.removed && !l.removedAt && !l.deletedAt && !l.voidedAt)
@@ -747,15 +734,51 @@ function isPhase3ApprovedChannel(interaction) {
   return isApprovedDealChannel(interaction.channel);
 }
 
-async function replyOutsideBlitz(interaction) {
-  const chName = interaction.channel?.name || 'this channel';
-  await interaction.reply({
-    content: compactJoin([
-      `**#${chName}** is not a deal-log channel.`,
-      `Use leaderboard commands in ${dealChannelHint(interaction.guild)}.`,
-    ]),
-    ephemeral: true,
-  });
+/** Slash command outside a crew chat (Danny 12/11): one or two short lines, privately. kind 'board' or 'log'. */
+async function replyOutsideBlitz(interaction, kind = 'board') {
+  // A slash command must be answered within 3 seconds: no crew chat in time = the first sentence only.
+  const chatId = await Promise.race([yourCrewChatId(interaction.user.id), new Promise((resolve) => setTimeout(resolve, 1500, null))]);
+  await interaction.reply({ content: boards.wrongChannelReply(kind, chatId), ephemeral: true });
+}
+
+const wrongChannelReplies = new Map(); // typed words: one wrong channel reply per person per 10 minutes
+
+/** One person's records from the roster: their Discord ids, their newest card, and whether they manage. */
+function crewPersonOf(active, userId) {
+  const mine = (active || []).filter((r) => r.discordUserId && String(r.discordUserId) === String(userId));
+  if (!mine.length) return null;
+  const humans = new Set(mine.map((r) => r.human).filter(Boolean));
+  const rows = (active || []).filter((r) => mine.includes(r) || (r.human && humans.has(r.human)));
+  return { ids: [...new Set(rows.map((r) => r.discordUserId).filter(Boolean).map(String))], crew: rows.find((r) => r.blitz)?.blitz || null, manager: rows.some((r) => r.kind === 'manager') };
+}
+
+/** The person's crew chat id, or null when Pulse does not know their crew. */
+async function yourCrewChatId(userId) {
+  const roster = await fetchAccessRoster().catch(() => null);
+  if (!roster?.ok) return null;
+  const crew = crewPersonOf(roster.active, userId)?.crew;
+  return crew ? crewChatId(crew, roster.blitzes) : null;
+}
+
+const isBoardsTestChannel = (channel) => Boolean(channel?.id) && channel.id === boards.boardsTestChannelId();
+
+/** The blitz card a chat follows: its saved boardCardId, else the card with the chat's market name. */
+function cardForChat(channel, cards) {
+  const market = marketForChannel(channel);
+  if (!market) return null;
+  return (cards || []).find((c) => market.boardCardId && String(c.id) === String(market.boardCardId))
+    || (cards || []).find((c) => c.name === market.marketName) || null;
+}
+
+/** Master (Danny 12/11): in a crew chat it shows that chat's own org, whoever types it. In the boards test channel it
+ *  keeps the viewer's own scope. */
+async function scopeLogsForMasterChat(logs, channel, viewer = {}) {
+  if (isBoardsTestChannel(channel)) return scopeLogsForViewer(logs, viewer.id, viewer.member);
+  const roster = await fetchAccessRoster().catch(() => null);
+  if (!roster?.ok) return [];
+  const groups = boards.boardGroups();
+  const scope = boardScope.chatScope(cardForChat(channel, roster.blitzes), boardScope.boardsById(roster), (b) => boards.groupOfBoard(b, groups)?.key || b);
+  return logs.filter(scope);
 }
 
 function logChannelRejectionDiagnostics(source, channel, actorId) {
@@ -955,7 +978,7 @@ async function handlePhase3Leaderboard(interaction, { timeframe, label }) {
 }
 
 async function handlePhase3Master(interaction, period = 'alltime') {
-  if (!isPhase3ApprovedChannel(interaction)) {
+  if (!isPhase3ApprovedChannel(interaction) && !isBoardsTestChannel(interaction.channel)) {
     logChannelRejectionDiagnostics(`/${interaction.commandName}`, interaction.channel, interaction.user.id);
     await replyOutsideBlitz(interaction);
     return;
@@ -974,7 +997,7 @@ async function handlePhase3Master(interaction, period = 'alltime') {
 
   await interaction.deferReply();
   const data = await readLeaderboard();
-  const allLogs = await scopeLogsForViewer(approvedDealLogs(activeDealLogs(data)), interaction.user.id, interaction.member);
+  const allLogs = await scopeLogsForMasterChat(approvedDealLogs(activeDealLogs(data)), interaction.channel, { id: interaction.user.id, member: interaction.member });
   const logs = filterPhase3Timeframe(allLogs, timeframe, data);
   const hour = localHour(new Date(), getTimeZone());
   const showQuarter = timeframe === 'daily';
@@ -1055,7 +1078,7 @@ async function buildTextLeaderboardContent(channel, intent, data, viewer = {}) {
   if (intent.cmd === 'master') {
     const period = intent.period || 'alltime';
     const timeframe = period === 'week' ? 'weekly' : period;
-    const allLogs = await scopeLogsForViewer(approvedDealLogs(activeDealLogs(data)), viewer.id, viewer.member);
+    const allLogs = await scopeLogsForMasterChat(approvedDealLogs(activeDealLogs(data)), channel, viewer);
     const logs = filterPhase3Timeframe(allLogs, timeframe, data);
     const roster = await fetchAccessRoster().catch(() => null);
     const board = { scope: 'master', period: timeframe, rows: withBlitzTowns(withoutOwner(phase3Rows(logs), channel?.guild), roster?.ok ? roster.active : []), total: logs.length };
@@ -1152,8 +1175,9 @@ async function handleTextLeaderboard(message, intent) {
   const resolvedCmd =
     intent.cmd === 'master' ? `master_${intent.period || 'alltime'}` : intent.timeframe || 'daily';
   const dealChannel = await resolveDealChannelForMessage(message);
-  if (intent.cmd !== 'master' && !messageChannelIsDealApproved(message, dealChannel)) {
-    const chName = message.channel?.name || 'this channel';
+  // Master too works only in crew chats, plus the boards test channel (Danny 12/11).
+  const allowed = (intent.cmd === 'master' && isBoardsTestChannel(dealChannel || message.channel)) || messageChannelIsDealApproved(message, dealChannel);
+  if (!allowed) {
     const mapped = marketForChannel(dealChannel || message.channel);
     console.warn(
       '[Pulse] Text leaderboard rejected',
@@ -1165,18 +1189,9 @@ async function handleTextLeaderboard(message, intent) {
         mappedMarket: mapped?.marketId || null,
       }),
     );
-    await message
-      .channel.send({
-        content: compactJoin([
-          `**#${chName}** is not a deal-log channel.`,
-          mapped
-            ? `Market **${mapped.marketName}** is configured — try \`!lb\` again (channel link was refreshed).`
-            : `Use a channel named for a market (e.g. ${dealChannelHint(message.guild)}) or \`/admin add-channel\` here.`,
-          'Keywords: `!lb` `!daily` `!weekly` `!master weekly`.',
-        ]),
-        allowedMentions: { parse: [] },
-      })
-      .catch(() => {});
+    if (missedReplyDue(wrongChannelReplies, message.author.id)) {
+      await message.reply({ content: boards.wrongChannelReply('board', await yourCrewChatId(message.author.id)), allowedMentions: { parse: [] } }).catch(() => {});
+    }
     return;
   }
 
@@ -2218,7 +2233,7 @@ async function handleLog(interaction) {
 
   if (!isApprovedDealChannel(interaction.channel)) {
     logChannelRejectionDiagnostics('/log', interaction.channel, interaction.user.id);
-    await replyOutsideBlitz(interaction);
+    await replyOutsideBlitz(interaction, 'log');
     return;
   }
 

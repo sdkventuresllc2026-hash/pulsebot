@@ -31,6 +31,22 @@ function scopeFor(viewerId, isOwner, boards) {
   return (log) => boards.get(log.userId) === mine;
 }
 
+/**
+ * A crew chat's master board shows the chat's own org (Danny 12/11), whoever types it: the org most of its card's
+ * members are on. orgOf(board) → the org (the Discord board group, else the OS board itself). Returns a predicate on a
+ * deal log. No card, or no member with a board = an empty board, never everyone's. Hidden people never count.
+ */
+function chatScope(card, boards, orgOf = (b) => b) {
+  const votes = new Map();
+  for (const id of card?.members || []) {
+    const b = boards.get(String(id));
+    if (b && b !== 'hidden') votes.set(orgOf(b), (votes.get(orgOf(b)) || 0) + 1);
+  }
+  const top = [...votes].sort((a, b) => b[1] - a[1])[0];
+  if (!top) return () => false;
+  return (log) => { const b = boards.get(log.userId); return Boolean(b) && b !== 'hidden' && orgOf(b) === top[0]; };
+}
+
 let cache = { at: 0, boards: null };
 /** Cached 5 min. If the OS is unreachable, restricted viewers get an empty board, never everyone's. */
 async function viewerScope(viewerId, isOwner) {
@@ -43,4 +59,4 @@ async function viewerScope(viewerId, isOwner) {
   return scopeFor(viewerId, false, cache.boards);
 }
 
-module.exports = { boardsById, scopeFor, viewerScope };
+module.exports = { boardsById, scopeFor, viewerScope, chatScope };

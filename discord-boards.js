@@ -81,6 +81,12 @@ async function sendBoardPost(guild, { label = '', content, userIds = [], compone
   return { sent: true };
 }
 
+/** Board word or command outside a crew chat (Danny 12/11), word for word. No known crew chat = the first sentence only. */
+function wrongChannelReply(kind, chatId) {
+  const first = kind === 'log' ? 'Log deals in your crew chat.' : 'Boards work in your crew chat.';
+  return chatId ? `${first} Yours is <#${chatId}>.` : first;
+}
+
 // ---------- small helpers ----------
 const fmt = (n) => n.toLocaleString('en-US');
 const plural = (n, one) => `${fmt(n)} ${one}${n === 1 ? '' : 's'}`;
@@ -456,7 +462,7 @@ function saveState(s) {
 
 module.exports = { logDay,
   ET, LINK, WELCOME_TEXT,
-  boardsTestChannelId, sendBoardPost, boardGroups, boardExtraIds, groupOfBoard, groupsLive, liveChannelFor, withGroupBoards, sendBoardCard, withCard, altText,
+  boardsTestChannelId, wrongChannelReply, sendBoardPost, boardGroups, boardExtraIds, groupOfBoard, groupsLive, liveChannelFor, withGroupBoards, sendBoardCard, withCard, altText,
   dayKey, hourIn, lastWeek, tzForState, quarterWord,
   buildPeople, tagOnlyMembers, salesByUser, countedLogs,
   crewBoardText, companyBoardText, mondayText, effective,
