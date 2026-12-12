@@ -263,9 +263,51 @@ test('wins: no bold, no Took #1', () => {
   for (const t of b.winsSamples('<@1>')) assert.doesNotMatch(t, /\*\*|Took #1/);
 });
 
-test('wins and boards count only deals on the board: proof still pending does not count', () => {
+test('boards count every logged sale; #wins counts only sales with proof in (Danny 12/12)', () => {
   const logs = [{ userId: 'a', date: TODAY }, { userId: 'a', date: TODAY, tfiberProofStatus: 'NEEDS_SCREENSHOT' }, { userId: 'a', date: TODAY, tfiberProofStatus: 'PROOF_ATTACHED' }];
-  assert.equal(b.salesByUser(logs, TODAY).get('a'), 2);
+  assert.equal(b.salesByUser(logs, TODAY).get('a'), 3);
+  assert.equal(b.salesByUser(b.countedLogs(logs), TODAY).get('a'), 2);
+  // #wins: 2 proven sales seeded, a third with proof pending crosses nothing; once its proof is in, it does.
+  const rep = { key: 'a', ids: ['a'], name: 'Ben Edwards', discordId: 'a', crew: 'Cumming', board: 'group:x', repRows: 1, osSaleKnown: true };
+  const seed = b.winsPass({ state: null, today: TODAY, people: [rep], logs: [] }).state;
+  const pending = Array.from({ length: 5 }, (_, i) => ({ userId: 'a', date: TODAY, tfiberProofStatus: i ? 'PROOF_ATTACHED' : 'NEEDS_REVIEW' }));
+  assert.equal(b.winsPass({ state: seed, today: TODAY, people: [rep], logs: pending }).state.counts.a, 4);
+  assert.equal(b.winsPass({ state: seed, today: TODAY, people: [rep], logs: pending.map((l) => ({ ...l, tfiberProofStatus: 'PROOF_ATTACHED' })) }).posts.length, 1);
+});
+
+test('door board and live sales board give the same count for the same sales (Danny 12/12, #cumming 11 vs 13)', () => {
+  const { salesCardInput } = require('./leaderboard-format');
+  const logs = [
+    { userId: 'ben', date: TODAY }, { userId: 'ben', date: TODAY, tfiberProofStatus: 'NEEDS_REVIEW' },
+    { userId: 'ben', date: TODAY, tfiberProofStatus: 'NEEDS_SCREENSHOT' }, { userId: 'ben', date: TODAY, tfiberProofStatus: 'UNLINKED_USER' },
+    { userId: 'tanner', date: TODAY, tfiberProofStatus: 'PROOF_ATTACHED' },
+  ];
+  const people = [
+    { key: 'ben', ids: ['ben'], name: 'Ben Edwards', discordId: 'ben', crew: 'Cumming', board: 'group:x', doorsToday: 59 },
+    { key: 'tanner', ids: ['tanner'], name: 'Tanner Atkins', discordId: 'tanner', crew: 'Cumming', board: 'group:x', doorsToday: 59 },
+  ];
+  const door = b.crewPosts(people, b.salesByUser(logs, TODAY), new Date(`${TODAY}T23:00:00Z`), () => 'America/New_York')[0].card.rows;
+  // The live board (index.js phase3Rows) is one row per rep with one count per active log.
+  const perRep = new Map(); for (const l of logs) perRep.set(l.userId, (perRep.get(l.userId) || 0) + 1);
+  const live = salesCardInput({ scope: 'market', period: 'daily', market: 'Cumming', total: logs.length,
+    rows: [...perRep].map(([userId, total]) => ({ userId, displayName: people.find((p) => p.key === userId).name, total })) }).rows;
+  for (const r of live) assert.equal(door.find((d) => d.name === r.name).sales, r.sales, r.name);
+  assert.equal(door.reduce((n, r) => n + r.sales, 0), live.reduce((n, r) => n + r.sales, 0));
+  // An undone or removed sale is out of the logs before either board counts (activeDealLogs), so it drops off both.
+  const undone = logs.slice(1);
+  assert.equal(b.salesByUser(undone, TODAY).get('ben'), 3);
+});
+
+test('every name on the door and group cards gets real name capitals (Danny 12/12)', () => {
+  const people = b.buildPeople([
+    { human: 'andrew', name: 'Andrew moody', kind: 'rep', discordUserId: '1', blitz: 'Jacksonville', board: 'group:a', doorsToday: 89 },
+    { human: 'issiaka', name: 'issiaka diawara', kind: 'rep', discordUserId: '2', blitz: 'Jacksonville', board: 'group:a', doorsToday: 88 },
+    { human: 'gabe', name: 'Gabe Mcmurray — Selling Profile', kind: 'rep', discordUserId: '3', blitz: 'Greensboro', board: 'group:a', doorsToday: 53 },
+  ]);
+  const at = new Date(`${TODAY}T23:00:00Z`);
+  const crew = b.crewPosts(people, new Map(), at, () => 'America/New_York').flatMap((p) => p.card.rows.map((r) => r.name));
+  const group = b.companyPosts(people, new Map(), at)[0].card.rows.map((r) => r.name);
+  for (const names of [crew, group]) assert.deepEqual([...names].sort(), ['Andrew Moody', 'Gabe McMurray', 'Issiaka Diawara']);
 });
 
 // ---------- people ----------

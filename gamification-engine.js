@@ -50,7 +50,6 @@ function deriveLeaderboardMovement({ beforeRows, afterRows, userId }) {
   const afterUser = afterRanked.find((r) => r.userId === userId);
   if (!afterUser) {
     return {
-      tookFirst: false,
       enteredTop3: false,
       passedRepName: null,
       movedUpTo: null,
@@ -58,7 +57,6 @@ function deriveLeaderboardMovement({ beforeRows, afterRows, userId }) {
     };
   }
 
-  const tookFirst = afterUser.rank === 1 && (beforeUser?.rank || 999) > 1;
   const enteredTop3 = afterUser.rank <= 3 && (beforeUser?.rank || 999) > 3;
   const passedRepName =
     beforeUser && afterUser.rank < beforeUser.rank
@@ -74,7 +72,8 @@ function deriveLeaderboardMovement({ beforeRows, afterRows, userId }) {
   // Danny 2026-12-09: praise in public, so the line names the new rank, never the rep who dropped.
   const movedUpTo = passedRepName ? afterUser.rank : null;
 
-  return { tookFirst, enteredTop3, passedRepName, movedUpTo, oneAwayFromFirst };
+  // No "Took #1" (Danny 12/12): it fired on every tie at 1 sale. The reply shows the next real moment instead.
+  return { enteredTop3, passedRepName, movedUpTo, oneAwayFromFirst };
 }
 
 function buildLeaderboardContext(rows) {

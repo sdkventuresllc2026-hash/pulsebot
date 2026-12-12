@@ -38,7 +38,7 @@ test('milestone dedupe marks only once', () => {
   assert.equal(markMilestoneOnce(game.dailyMilestones, key), false);
 });
 
-test('derive leaderboard movement detects first/top3/pass/one-away', () => {
+test('derive leaderboard movement detects top3/pass/one-away, never took first', () => {
   const beforeRows = [
     { userId: 'a', displayName: 'A', total: 5 },
     { userId: 'b', displayName: 'B', total: 4 },
@@ -51,8 +51,8 @@ test('derive leaderboard movement detects first/top3/pass/one-away', () => {
     { userId: 'b', displayName: 'B', total: 4 },
   ];
   const movement = deriveLeaderboardMovement({ beforeRows, afterRows, userId: 'u' });
-  assert.equal(movement.tookFirst, true);
   assert.equal(movement.enteredTop3, true);
+  assert.equal('tookFirst' in movement, false, 'no Took #1 on sale replies (Danny 12/12)');
 });
 
 test('moving up names the new rank, never the rep who dropped', () => {

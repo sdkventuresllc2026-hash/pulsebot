@@ -10,6 +10,7 @@ const {
   proofExpiresAt,
   TFIBER_PROOF_EXPIRATION_HOURS,
   formatTfiberProofLine,
+  proofIsIn,
   tfiberPlanForSpeed,
 } = require('./tfiber-proof');
 
@@ -220,4 +221,16 @@ test('admin view groups open requests by rep, oldest first, skips expired, shows
   assert.ok(text.indexOf('/m3') < text.indexOf('/m4'));
   assert.match(text, /24h left/);
   assert.equal(formatOpenProofsForAdmin([], { tz: 'America/New_York', now }), 'No open T-Fiber proof requests.');
+});
+
+test('✅ only when the proof is really in: never next to needs review, not linked or needs a screenshot (Danny 12/12)', () => {
+  for (const status of ['NEEDS_REVIEW', 'UNLINKED_USER', 'NEEDS_SCREENSHOT']) {
+    assert.equal(proofIsIn({ ok: true, status }), false, status);
+    assert.equal(proofIsIn(formatTfiberProofLine({ status })), false, `${status} line from the speed buttons`);
+  }
+  for (const status of ['ORDER_CREATED', 'PROOF_ATTACHED', 'IDEMPOTENT_REPLAY']) assert.equal(proofIsIn({ ok: true, status }), true, status);
+  assert.equal(proofIsIn(formatTfiberProofLine({ status: 'ORDER_CREATED', missingFields: ['installationDate'] })), true);
+  assert.equal(proofIsIn({ ok: false, status: 'SYNC_FAILED' }), false);
+  assert.equal(proofIsIn(null), false);
+  assert.equal(proofIsIn(''), true, 'a sale with no proof line (an upgrade) keeps its check');
 });

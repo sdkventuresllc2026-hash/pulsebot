@@ -12,6 +12,7 @@
 const fs = require('fs');
 const { MessageFlags } = require('discord.js');
 const { dataPath } = require('./paths');
+const { tidy } = require('./real-names');
 
 const ET = 'America/New_York';
 const LINK = '-# [Full board on fibersales.co](https://www.fibersales.co/leaderboard)';
@@ -102,7 +103,7 @@ const weekStart = (key) => addDays(key, -((keyDate(key).getUTCDay() + 6) % 7));
 /** Monday to Sunday of the week before the one holding `todayKey`. */
 const lastWeek = (todayKey) => ({ from: addDays(weekStart(todayKey), -7), to: addDays(weekStart(todayKey), -1) });
 const tagOf = (p) => (p.discordId ? `<@${p.discordId}>` : p.name); // no Discord link: plain name, same spot (1.4)
-const cleanName = (name) => String(name || '').replace(/\s*[—–-]\s*selling profile\s*$/i, '').replace(/\s*\(selling profile\)\s*$/i, '').trim();
+const cleanName = (name) => tidy(name); // every board name: no selling profile tag, real name capitals (Danny 12/12)
 
 // shortcut: time zone by state; split states (TN, FL panhandle, KY, IN) follow their larger half. Upgrade with a market tz field.
 const CENTRAL = new Set(['AL', 'AR', 'IA', 'IL', 'KS', 'LA', 'MN', 'MO', 'MS', 'ND', 'NE', 'OK', 'SD', 'TN', 'TX', 'WI']);
@@ -174,12 +175,13 @@ function withCrews(people, { cards, logs, cardOfLog, now = Date.now() }) {
 }
 
 const logDay = (l) => l.date || String(l.timestamp || '').slice(0, 10);
-/** Deals on the board: proof received where proof is needed. `logs` are already active and in approved channels. */
+/** #wins only: proof received where proof is needed. `logs` are already active and in approved channels. */
 const countedLogs = (logs) => (logs || []).filter((l) => !PENDING_PROOF.has(l.tfiberProofStatus));
-/** userId → sales from `from` to `to` (bot-day keys, inclusive). */
+/** userId → sales from `from` to `to` (bot-day keys, inclusive). Every logged active sale, the same count as the sale
+ *  reply and the live sales board (Danny 12/12); undone or removed sales are already out of `logs`. */
 function salesByUser(logs, from, to = from) {
   const out = new Map();
-  for (const l of countedLogs(logs)) {
+  for (const l of logs || []) {
     const d = logDay(l);
     if (d >= from && d <= to) out.set(l.userId, (out.get(l.userId) || 0) + 1);
   }
@@ -420,7 +422,7 @@ function historyBefore(logs, idToHuman, today) {
 function winsPass({ state, today, people, logs }) {
   const idToHuman = new Map();
   for (const p of people) for (const id of p.ids) idToHuman.set(id, p.key);
-  const sales = salesByUser(logs, today);
+  const sales = salesByUser(countedLogs(logs), today); // #wins stays proof only
   const counts = Object.fromEntries(people.map((p) => [p.key, salesOf(p, sales)]));
   if (!state || state.day !== today) return { posts: [], state: { day: today, counts, done: {}, posts: {} } };
 

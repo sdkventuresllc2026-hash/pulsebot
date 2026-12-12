@@ -414,6 +414,7 @@ const {
   buildTfiberProofPayload,
   buildTfiberDmPayload,
   formatTfiberProofLine,
+  proofIsIn,
   extractTmoOrderId,
   describePendingProof,
   formatTfiberReminderDm,
@@ -535,10 +536,10 @@ function rememberTfiberChannelScreenshot(message, channel, { onUnclaimed = null 
 /**
  * ✅ on the screenshot itself whenever a typed deal ("1 gig" + screenshot, or a screenshot posted right before the
  * text) got its proof saved. Owner 2026-10-20: 40 of 62 screenshots had only a reply, no ✅, because this path never
- * reacted. Nothing to react to when the OS still says NEEDS_SCREENSHOT.
+ * reacted. Nothing to react to while the proof is not in: needs a screenshot, needs review, or the rep is not linked.
  */
 async function reactProofScreenshot(channel, message, proofMessage, result) {
-  if (!result || result.status === 'NEEDS_SCREENSHOT' || result.ok === false) return;
+  if (!proofIsIn(result)) return;
   const shotId = proofMessage?.pulseBufferedProofMessageId || (hasScreenshotAttachment(message) ? message.id : null);
   if (!shotId) return;
   const target = shotId === message.id ? message : await channel.messages.fetch(shotId).catch(() => null);
@@ -1334,10 +1335,9 @@ function selectPrimaryDealLine({ ctx, dataBefore, dataAfter, now, tz }) {
     const hour = localHour(now, tz);
 
     const eventOrder = [];
-    // Owner 2026-10-16: taking #1 beats a count line; every count from 2 to 10 (plus 15, 20) has one.
+    // Every count from 2 to 10 (plus 15, 20) has a line. No "Took #1" (Danny 12/12).
     const COUNT_EVENTS = { 2: 'second_today', 3: 'hat_trick', 4: 'day_4', 5: 'five_day', 6: 'day_6', 7: 'day_7', 8: 'day_8', 9: 'day_9', 10: 'ten_day', 15: 'day_15', 20: 'day_20' };
     if (dealAllBefore === 0 && dealAllAfter > 0) eventOrder.push('first_ever');
-    if (movement.tookFirst) eventOrder.push('took_first');
     if (ctx.dealsTodayBefore === 0 && ctx.dealsTodayAfter > 0) eventOrder.push('first_today');
     if (COUNT_EVENTS[ctx.dealsTodayAfter]) eventOrder.push(COUNT_EVENTS[ctx.dealsTodayAfter]);
     if (ctx.dealsTodayAfter > bestBefore) eventOrder.push('personal_best');
@@ -1554,9 +1554,7 @@ async function buildPhase4Messages({
     }
 
     if (!skipPersonal) {
-      if (movement.tookFirst && primaryEvent !== 'took_first' && !skipEvent('took_first')) {
-        messages.add(pickEventLine(game, 'took_first', { rep: displayName }) || '');
-      } else if (movement.enteredTop3 && !skipEvent('entered_top3')) {
+      if (movement.enteredTop3 && !skipEvent('entered_top3')) {
         messages.add(pickEventLine(game, 'entered_top3', { rep: displayName }) || '');
       } else if (movement.passedRepName && !skipEvent('passed_rep')) {
         messages.add(
@@ -1802,12 +1800,12 @@ async function handleTfiberProofChannelUpload(message, channel) {
       : null,
   });
   const proofLine = formatTfiberProofLine(result) || 'Proof received.';
-  // Fixed the deal post in place: a ✅ on the screenshot is all the channel needs.
+  // Fixed the deal post in place: a ✅ on the screenshot is all the channel needs, once the proof is really in.
   if (await updateDealPostProofLine(pending, proofLine)) {
-    await message.react('✅').catch(() => {});
+    if (proofIsIn(result)) await message.react('✅').catch(() => {});
     return true;
   }
-  if (result?.ok !== false && result?.status !== 'NEEDS_SCREENSHOT') await message.react('✅').catch(() => {});
+  if (proofIsIn(result)) await message.react('✅').catch(() => {});
   await message.reply({ content: proofLine, allowedMentions: { parse: [] } }).catch(() => {});
   return true;
 }
@@ -1900,8 +1898,8 @@ async function logSingleDeal({ message, channel, speed, proofLine = null, existi
   });
   if (appendResult.duplicateMessage) return false;
   const post = existingPost || (await findPulseAnswer(channel, message.id));
-  // Same ✅ as every other proof path (it was missing here, so screenshot-only deals showed a reply but no check).
-  if (appendResult?.ok) await message.react('✅').catch(() => {});
+  // Same ✅ as every other proof path, and like them only when the proof is in (the speed buttons know only the line).
+  if (appendResult?.ok && proofIsIn(proof || proofLine || '')) await message.react('✅').catch(() => {});
   return confirmSingleDealLog({
     appendResult, channel, userId, displayName, blitzName, speeds: [speed], now, tz, hasCustomerOnFile: false, extraConfirmationLine: proofLine,
     editConfirmation: (payload) => (post
@@ -4683,7 +4681,7 @@ async function onMessage(message) {
         const shotDeal = recentScreenshotDeal(data?.logs || [], { userId, channelId: channel.id, nowMs: message.createdTimestamp || Date.now(), windowMs: TFIBER_CHANNEL_PROOF_WINDOW_MS });
         if (shotDeal) {
           await confirmScreenshotDealTyped(shotDeal.id, message.id);
-          await message.react('✅').catch(() => {});
+          if (proofIsIn({ status: shotDeal.tfiberProofStatus })) await message.react('✅').catch(() => {});
           return;
         }
       }

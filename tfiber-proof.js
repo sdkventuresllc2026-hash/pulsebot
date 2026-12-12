@@ -157,6 +157,14 @@ function formatTfiberProofLine(result) {
   return `Proof status: ${result.message || result.status}.`;
 }
 
+const PROOF_NOT_IN = ['NEEDS_SCREENSHOT', 'NEEDS_REVIEW', 'UNLINKED_USER'];
+/** ✅ only when the proof is really in (Danny 12/12, Rex: a ✅ next to "Proof needs review"). `shown` is the OS result,
+ *  or, where Pulse only has what it showed (the speed buttons), the proof line itself. */
+function proofIsIn(shown) {
+  if (typeof shown === 'string') return !PROOF_NOT_IN.some((status) => shown === formatTfiberProofLine({ status }));
+  return Boolean(shown) && shown.ok !== false && !PROOF_NOT_IN.includes(shown.status);
+}
+
 // ---- Reminder / admin text. Reps only ever post "1g", so the identifiers a reminder CAN name are
 // the plan, the channel, the time posted, the TMO number if known, and a jump link to their post.
 const DEFAULT_TZ = 'America/New_York';
@@ -239,5 +247,6 @@ module.exports = {
   buildTfiberProofPayload,
   buildTfiberDmPayload,
   formatTfiberProofLine,
+  proofIsIn,
   tfiberPlanForSpeed,
 };
