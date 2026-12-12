@@ -84,7 +84,7 @@ async function sendBoardPost(guild, { label = '', content, userIds = [], compone
 
 /** Board word or command outside a crew chat (Danny 12/11), word for word. No known crew chat = the first sentence only. */
 function wrongChannelReply(kind, chatId) {
-  const first = kind === 'log' ? 'Log deals in your crew chat.' : 'Boards work in your crew chat.';
+  const first = kind === 'log' ? 'Log deals in your team chat.' : 'Boards work in your team chat.';
   return chatId ? `${first} Yours is <#${chatId}>.` : first;
 }
 

@@ -434,10 +434,10 @@ test('crew boards: their own crew chat only when groups are live; flag off keeps
 
 // ---------- wrong channel reply (Danny 12/11) ----------
 test('wrong channel reply: two short sentences naming the crew chat, the first only when the crew is unknown', () => {
-  assert.equal(b.wrongChannelReply('board', '123'), 'Boards work in your crew chat. Yours is <#123>.');
-  assert.equal(b.wrongChannelReply('log', '123'), 'Log deals in your crew chat. Yours is <#123>.');
-  assert.equal(b.wrongChannelReply('board', null), 'Boards work in your crew chat.');
-  assert.equal(b.wrongChannelReply('log', null), 'Log deals in your crew chat.');
+  assert.equal(b.wrongChannelReply('board', '123'), 'Boards work in your team chat. Yours is <#123>.');
+  assert.equal(b.wrongChannelReply('log', '123'), 'Log deals in your team chat. Yours is <#123>.');
+  assert.equal(b.wrongChannelReply('board', null), 'Boards work in your team chat.');
+  assert.equal(b.wrongChannelReply('log', null), 'Log deals in your team chat.');
   for (const text of [b.wrongChannelReply('board', '1'), b.wrongChannelReply('log', null)]) {
     assert.ok(text.split('. ').length <= 2);
     assert.doesNotMatch(text, /!|`|[—–-]|·/); // no "!lb" words, no backticks, no dashes, no market list

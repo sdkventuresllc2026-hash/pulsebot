@@ -4820,7 +4820,7 @@ client.on('interactionCreate', async (interaction) => {
   }
   // One-tap crew move from a lifecycle proposal (owner 2026-10-29): same path as /market rename.
   if (interaction.isButton?.() && interaction.customId.startsWith(MOVE_BTN)) {
-    if (!canUseAdminMember(interaction.user.id, interaction.member)) { await interaction.reply({ content: 'Only the owner or a manager can move a crew.', ephemeral: true }).catch(() => {}); return; }
+    if (!canUseAdminMember(interaction.user.id, interaction.member)) { await interaction.reply({ content: 'Only Danny or a manager can move a team.', ephemeral: true }).catch(() => {}); return; }
     const [name, city, state] = interaction.customId.slice(MOVE_BTN.length).split('|');
     await interaction.deferUpdate().catch(() => {});
     let lines;
