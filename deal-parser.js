@@ -155,10 +155,13 @@ function detectTextLogIntent(raw) {
  * says "Didn't catch that". An image, or a speed-like token ("gig", "1 g", a 3 to 4 digit number). Long sentences are
  * chat, never an attempt.
  */
-const MISSED_MAX_WORDS = 6;
+// 12/12: "Just sell them the 1GIG" and a GIF link got the reply. Typed tries are short ("1 gigg"); with a screenshot the
+// caption may run longer. A link is never a try.
+const MISSED_MAX_WORDS = 6, MISSED_MAX_TEXT_WORDS = 3;
 function looksLikeDealAttempt(raw, hasImage) {
   const t = String(raw || '').trim();
-  if (!t || t.split(/\s+/).length > MISSED_MAX_WORDS) return false;
+  const words = t.split(/\s+/).length;
+  if (!t || /https?:\/\//i.test(t) || words > (hasImage ? MISSED_MAX_WORDS : MISSED_MAX_TEXT_WORDS)) return false;
   return Boolean(hasImage) || /\bgig+s?\b|\d\s*gig|\b\d+\s*g\b|\b\d{3,4}\b/i.test(t);
 }
 const MISSED_REPLY = "Didn't catch that. Post the speed like 1g with the screenshot.";

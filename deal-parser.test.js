@@ -117,6 +117,10 @@ test('missed deal: "1 gigg" with a screenshot gets the reply; chat never does', 
   assert.equal(looksLikeDealAttempt('that was gigantic', false), false);
   for (const chat of ['Re do it', 'atta kid', 'cc otw', 'who else is hungry']) assert.equal(looksLikeDealAttempt(chat, false), false, chat);
   assert.equal(looksLikeDealAttempt('i knocked 120 doors on maple street before lunch today', false), false, 'a long sentence is chat');
+  assert.equal(looksLikeDealAttempt('Just sell them the 1GIG', false), false, 'coaching line (12/12)');
+  assert.equal(looksLikeDealAttempt('https://tenor.com/view/good-job-gif-2504', false), false, 'a GIF link (12/12)');
+  assert.equal(looksLikeDealAttempt('1 gig 300', false), true, 'three word try still gets help');
+  assert.equal(looksLikeDealAttempt('here is my 1 gig sale', true), true, 'longer caption with a screenshot');
   assert.equal(MISSED_REPLY, "Didn't catch that. Post the speed like 1g with the screenshot.");
 });
 
