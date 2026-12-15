@@ -1,7 +1,7 @@
 /**
  * Danny 2026-12-15: #management access for the 5G recruiting post.
  *  Add (channel access only, no Manager role): Maneva Tanambelo, James Hull, Jayden Clark, Isaac Greene, Jadin Kent.
- *  Remove (#management access + Manager role): Ethan Palmer, Cody Sutherland (not active managers in the OS).
+ *  Remove (#management access + Manager role): Ethan Palmer, Cody Sutherland (not active managers in the OS), Anthony Mucciolo (Danny, later 12/15).
  * Dry run by default. `node scripts/management-access-dec15.js --apply` writes, plus a rollback record
  * discord-rollback-management-dec15.json.
  */
@@ -18,7 +18,7 @@ const ADD = {
   '1556100521838911502': 'Isaac Greene',
   '675252728905334809': 'Jadin Kent',
 };
-const REMOVE = { '1513581317759963384': 'Ethan Palmer', '675165348642947112': 'Cody Sutherland' };
+const REMOVE = { '1513581317759963384': 'Ethan Palmer', '675165348642947112': 'Cody Sutherland', '759604999297695745': 'Anthony Mucciolo' };
 const ALLOW = { ViewChannel: true, SendMessages: true, ReadMessageHistory: true, AddReactions: true, EmbedLinks: true, AttachFiles: true };
 
 (async () => {
