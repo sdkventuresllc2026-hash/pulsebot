@@ -32,6 +32,7 @@ const SET_NAME_ID = 'pulse:setname';
 // so the reliability audit has a single place to point at (R3). Overridable per deployment.
 const WELCOME_CHANNEL = (process.env.WELCOME_CHANNEL || 'welcome').trim();
 const MANAGEMENT_CHANNEL = (process.env.MANAGEMENT_CHANNEL || 'management').trim();
+const PAY_CUTOFF_REMINDER = "**Pay cutoff is tonight at 8 PM ET.** Make sure every expense, housing change and pay rate is right in fibersales.co. The org chart is what gets paid, so check your team on it today. Anything after 8 goes on next week's check.";
 
 /** The Set-My-Name button, attached directly to whatever message needs it. */
 function setNameRow() {
@@ -4392,6 +4393,18 @@ async function bootstrap() {
       console.log(`[housing-nudge] sent ${out.nudges.length}`);
     };
     setInterval(() => runHousingNudges().catch((err) => console.error('[housing-nudge]', err?.message || err)), 5 * 60 * 1000).unref?.();
+    // Danny 2026-12-18: Friday 9 AM ET pay cutoff reminder in #management (exact text approved by Danny).
+    // shortcut: in-memory once-a-day guard like the housing nudge; a redeploy between 9 and 9:05 can post twice.
+    let lastPayCutoffDay = '';
+    const runPayCutoffReminder = async () => {
+      const et = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/New_York' }));
+      const day = et.toISOString().slice(0, 10);
+      if (et.getDay() !== 5 || et.getHours() !== 9 || lastPayCutoffDay === day) return;
+      lastPayCutoffDay = day;
+      for (const guild of client.guilds.cache.values()) await notifyManagement(guild, PAY_CUTOFF_REMINDER);
+      console.log('[pay-cutoff] posted');
+    };
+    setInterval(() => runPayCutoffReminder().catch((err) => console.error('[pay-cutoff]', err?.message || err)), 5 * 60 * 1000).unref?.();
     setInterval(() => runBlitzLifecycle('tick').catch((err) => console.error('[lifecycle]', err?.message || err)), 5 * 60 * 1000).unref?.();
     // Discord boards v1, TEST ONLY (boards.sendBoardPost). Nothing runs unless BOARDS_TEST_CHANNEL_ID is set.
     // ET times: crew boards 8:30 PM (Danny 12/9, snapshot 8:25 after the 8:10 sync), Canvass sync 9:25 PM, snapshot 9:31 PM,
