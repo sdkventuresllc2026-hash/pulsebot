@@ -32,10 +32,10 @@ const SET_NAME_ID = 'pulse:setname';
 // so the reliability audit has a single place to point at (R3). Overridable per deployment.
 const WELCOME_CHANNEL = (process.env.WELCOME_CHANNEL || 'welcome').trim();
 const MANAGEMENT_CHANNEL = (process.env.MANAGEMENT_CHANNEL || 'management').trim();
-// Danny 2026-12-19: cutoff moved to Sunday 8 PM ET (pay processes Monday). Friday heads up + Sunday last call.
+// Danny 2026-12-19: Friday 8 PM ET is the cutoff in fibersales.co. Pay is approved over the weekend; after that an edit
+// in fibersales.co does not change the approved check, so anything urgent has to be texted to Danny before Monday.
 const PAY_CUTOFF_REMINDERS = [
-  { day: 5, hour: 9, text: "**Pay cutoff is Sunday at 8 PM ET.** Make sure every expense, housing change and pay rate is right in fibersales.co. The org chart is what gets paid, so check your team on it this weekend. Anything after Sunday 8 PM goes on next week's check." },
-  { day: 0, hour: 14, text: "**Pay cutoff is tonight at 8 PM ET.** Last call for expenses, housing changes and pay rates in fibersales.co. Anything after 8 goes on next week's check." },
+  { day: 5, hour: 9, text: "**Pay cutoff is tonight at 8 PM ET.** Make sure every expense, housing change and pay rate is right in fibersales.co. The org chart is what gets paid, so check your team on it today. Pay gets approved over the weekend, and once it is approved, changes in fibersales.co do not make that check. If something urgent comes up after 8, text Danny before Monday. Anything else goes on next week's check." },
 ];
 
 /** The Set-My-Name button, attached directly to whatever message needs it. */
@@ -4397,7 +4397,7 @@ async function bootstrap() {
       console.log(`[housing-nudge] sent ${out.nudges.length}`);
     };
     setInterval(() => runHousingNudges().catch((err) => console.error('[housing-nudge]', err?.message || err)), 5 * 60 * 1000).unref?.();
-    // Pay cutoff reminders in #management (Friday 9 AM ET heads up, Sunday 2 PM ET last call; exact text approved by Danny).
+    // Pay cutoff reminder in #management, Friday 9 AM ET (exact text approved by Danny).
     // shortcut: in-memory once-a-day guard like the housing nudge; a redeploy in the posting hour can post twice.
     let lastPayCutoffDay = '';
     const runPayCutoffReminder = async () => {
