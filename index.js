@@ -35,7 +35,7 @@ const MANAGEMENT_CHANNEL = (process.env.MANAGEMENT_CHANNEL || 'management').trim
 // Danny 2026-12-19: Friday 8 PM ET is the cutoff in fibersales.co. Pay is approved over the weekend; after that an edit
 // in fibersales.co does not change the approved check, so anything urgent has to be texted to Danny before Monday.
 const PAY_CUTOFF_REMINDERS = [
-  { day: 5, hour: 9, text: "**Pay cutoff is tonight at 8 PM ET.** Make sure every expense, housing change and pay rate is right in fibersales.co. The org chart is what gets paid, so check your team on it today. Pay gets approved over the weekend, and once it is approved, changes in fibersales.co do not make that check. If something urgent comes up after 8, text Danny before Monday. Anything else goes on next week's check." },
+  { day: 5, hour: 9, text: "**Pay cutoff is tonight at 8 PM ET.** Get your expenses, housing and pay rate changes into fibersales.co before then. Whatever is on your org chart is what gets paid, so give your team a look today. Pay gets approved over the weekend, so changes in fibersales.co after that will not hit this check. If something urgent comes up after 8, text Danny before Monday." },
 ];
 
 /** The Set-My-Name button, attached directly to whatever message needs it. */
